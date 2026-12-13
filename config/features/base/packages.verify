@@ -1,0 +1,13 @@
+# Build tooling lives in the toolbox stage and must never reach the image.
+!systemd-ukify
+!python3-pefile
+!dracut
+!grub2-tools
+!grubby
+!erofs-utils
+!sbsigntools
+!efitools
+!mtools
+!kernel-devel
+!rpm-build
+!dnf5

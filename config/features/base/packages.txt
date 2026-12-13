@@ -7,7 +7,6 @@ systemd-resolved
 systemd-container
 systemd-pam
 systemd-boot-unsigned
-systemd-ukify
 kernel
 kernel-modules-extra
 kmod

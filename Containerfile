@@ -55,6 +55,9 @@ COPY --from=kernel-modules /out/ /kernel-modules/
 RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
     /scripts/install-packages.sh /rootfs $(/scripts/feature-files.sh packages.txt ${FEATURES})
 
+COPY scripts/remove-packages.sh /scripts/
+RUN /scripts/remove-packages.sh /rootfs $(/scripts/feature-files.sh packages.remove ${FEATURES})
+
 COPY scripts/verify-packages.sh /scripts/
 RUN /scripts/verify-packages.sh /rootfs $(/scripts/feature-files.sh packages.verify ${FEATURES})
 
