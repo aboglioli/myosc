@@ -21,6 +21,10 @@ keys:
 vm *args:
     ./vm.sh {{args}}
 
+# Write the newest image to a USB stick or disk (erases it).
+install device:
+    ./install-to-disk.sh {{device}}
+
 # Show how first boot partitions a disk of the given size.
 plan size:
     ./plan-partitions.sh {{size}}

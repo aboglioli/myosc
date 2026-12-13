@@ -11,10 +11,11 @@ writes a signed, bootable disk image.
 ```bash
 EXTRA_CMDLINE="console=ttyS0" ./build.sh image   # build everything into out/
 ./vm.sh fresh                                    # boot it in qemu; log in as root, password "myosc"
+./install-to-disk.sh /dev/sdX                    # write it to a USB stick or disk (erases it)
 ./plan-partitions.sh 128G                        # preview how first boot partitions a 128G disk
 ```
 
-`just` wraps the same steps (`just build`, `just vm fresh`, `just stage rootfs`, `just plan 128G`). `just check`
+`just` wraps the same steps (`just build`, `just vm fresh`, `just install /dev/sdX`, `just stage rootfs`, `just plan 128G`). `just check`
 needs no build: it lints every script, validates the feature directories and runs the tests in `tests/`.
 
 ## Build modes and faster iteration
@@ -154,11 +155,11 @@ and `/etc/myosc/just` is imported, so a feature adds recipes by shipping a file.
 | Group | Recipes |
 |---|---|
 | update | `update`, `check-update`, `versions`, `status`, `rollback`, `boot-sync`, `vacuum` |
-| users | `user-create` |
+| users | `user-create`, `user-forget` |
 | security | `secure-boot`, `verity`, `security-check`, `data-seal`, `enroll-keys` |
-| etc | `etc-list`, `etc-reset` |
+| etc | `etc-list`, `etc-diff`, `etc-reset` |
 | hardware | `power`, `firmware-update`, `hardware` |
-| network | `network`, `wifi`, `firewall` |
+| network | `network`, `wifi`, `firewall`, `bridge-create`, `bridge-status`, `bridge-delete` |
 
 `myosc update` is an A/B update through `systemd-sysupdate` (`usr/lib/sysupdate.d`): the new root, verity tree and
 signature go to the idle slot and the signed UKI is written last, with three boot tries. `myosc boot-sync` copies the image's signed systemd-boot to the ESP after an update that changes it. systemd-boot falls
