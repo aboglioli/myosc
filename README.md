@@ -153,14 +153,15 @@ and `/etc/myosc/just` is imported, so a feature adds recipes by shipping a file.
 
 | Group | Recipes |
 |---|---|
-| update | `update`, `check-update`, `versions`, `status`, `rollback`, `vacuum` |
+| update | `update`, `check-update`, `versions`, `status`, `rollback`, `boot-sync`, `vacuum` |
+| users | `user-create` |
 | security | `secure-boot`, `verity`, `security-check`, `data-seal`, `enroll-keys` |
 | etc | `etc-list`, `etc-reset` |
 | hardware | `power`, `firmware-update`, `hardware` |
 | network | `network`, `wifi`, `firewall` |
 
 `myosc update` is an A/B update through `systemd-sysupdate` (`usr/lib/sysupdate.d`): the new root, verity tree and
-signature go to the idle slot and the signed UKI is written last, with three boot tries. systemd-boot falls
+signature go to the idle slot and the signed UKI is written last, with three boot tries. `myosc boot-sync` copies the image's signed systemd-boot to the ESP after an update that changes it. systemd-boot falls
 back to the previous UKI if the new system never boots. `scripts/stage-release.sh` turns the build output
 into the files and `SHA256SUMS` the transfers download; edit the `Path=` of the transfers to your release URL.
 
@@ -168,7 +169,7 @@ into the files and `SHA256SUMS` the transfers download; edit the `Path=` of the 
 
 - Firmware starts systemd-boot directly, with no shim. The boot certificate is the PK, KEK and db key.
   `loader/keys/auto` on the ESP enrols it when the firmware is in Setup Mode: automatically in a VM, after a
-  15 second warning on hardware.
+  15 second warning on hardware (`secure-boot-enroll force`).
 - The kernel only accepts a root whose verity root hash is signed by a key in that database
   (`dm_verity.require_signatures=1`); the signature rides in the initrd inside the signed UKI.
 - `myosc data-seal` binds the disk key to the TPM through the signed policy in the UKI (PCR 11), adds a

@@ -53,7 +53,7 @@ blueman
 network-manager-applet
 
 # codecs: RPM Fusion's full ffmpeg replaces Fedora's ffmpeg-free, which lacks H.264 and HEVC.
-# See desktop.verify.
+# See packages.verify.
 ffmpeg
 
 # applications
