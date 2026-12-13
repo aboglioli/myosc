@@ -1,0 +1,13 @@
+# Pulled in by the kernel packages and boot tooling, never run by an image that boots a signed UKI.
+# The UKI is assembled at build time with ukify from the toolbox, which the root does not carry.
+# Packages that only these needed are listed after them.
+dracut
+grub2-tools
+grub2-tools-minimal
+grub2-common
+grubby
+os-prober
+cpio
+libkcapi-hmaccalc
+libkcapi-hasher
+libkcapi

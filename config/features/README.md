@@ -2,6 +2,7 @@ Features. One directory per capability; `base` is always part of the image, the 
 `FEATURES` (default: `DEFAULT_FEATURES` in `config/image.conf`).
 
     packages.txt       packages to install
+    packages.remove    packages removed again after the install, with the dependencies only they needed
     packages.verify    packages that must be installed, or with a leading ! must not be
     rootfs/            files copied onto the root at their final path; {{IMAGE_NAME}}, {{VERSION}},
                        {{IMAGE_ARCH}}, {{RELEASE_URL}} and {{FEDORA_RELEASE}} are filled in

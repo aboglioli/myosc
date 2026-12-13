@@ -20,7 +20,7 @@ source "$LIB_DIR/features.sh"
 # shellcheck source=lib/entry-list.sh
 source "$LIB_DIR/entry-list.sh"
 
-readonly KNOWN_FILES=(packages.txt packages.verify rootfs kernel-module.sh cmdline.txt)
+readonly KNOWN_FILES=(packages.txt packages.verify packages.remove rootfs kernel-module.sh cmdline.txt)
 readonly KNOWN_PLACEHOLDERS=(IMAGE_NAME IMAGE_ARCH RELEASE_URL FEDORA_RELEASE VERSION)
 
 failures=0

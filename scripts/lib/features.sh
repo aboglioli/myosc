@@ -1,6 +1,7 @@
 # Features: a directory under config/features holds everything one capability adds to the image.
 #
 #   packages.txt       packages to install
+#   packages.remove    packages removed after the install, with their now-unused dependencies
 #   packages.verify    packages that must (or, with a leading !, must not) be installed afterwards
 #   rootfs/            files copied onto the root
 #   kernel-module.sh   recipe for an out-of-tree kernel module
