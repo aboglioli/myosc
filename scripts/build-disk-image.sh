@@ -25,7 +25,7 @@ render_definitions() {
         name=$(basename "$extras")
         {
             cat "$partitions/$name"
-            sed -e "s/{{ROOT_UUID}}/$root_uuid/" -e "s/{{VERITY_UUID}}/$verity_uuid/" "$extras"
+            sed -e "s/{{ROOT_UUID}}/$root_uuid/" -e "s/{{VERITY_UUID}}/$verity_uuid/" -e "s/{{VERSION}}/$VERSION/" "$extras"
         } > "$output/$name"
     done
 }
