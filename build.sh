@@ -74,6 +74,7 @@ create_pcr_key() {
 
 require_existing_keys() {
     local key
+    [ -s config/trust/manifest-keyring.pgp ] || die "config/trust/manifest-keyring.pgp is missing: images could not verify updates (see scripts/generate-manifest-key.sh)" || exit 1
     for key in boot.key boot.crt pcr.key data.key; do
         [ -f "$KEYS_DIR/$key" ] || die "$KEYS_DIR/$key is missing and MYOSC_REQUIRE_KEYS forbids creating keys" || exit 1
     done

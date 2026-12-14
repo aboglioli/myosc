@@ -71,6 +71,10 @@ COPY scripts/apply-overlay.sh /scripts/
 COPY config/features /config/features
 RUN /scripts/apply-overlay.sh /rootfs $(/scripts/feature-files.sh rootfs ${FEATURES})
 COPY config/partitions/*.conf /rootfs/usr/lib/repart.d/
+COPY config/trust /config/trust
+RUN if [ -s /config/trust/manifest-keyring.pgp ]; then \
+        install -D -m 0644 /config/trust/manifest-keyring.pgp /rootfs/usr/lib/systemd/import-pubring.pgp; \
+    fi
 RUN --mount=type=secret,id=data.key \
     install -D -m 0600 /run/secrets/data.key /rootfs/usr/share/myosc/keys/data.key
 

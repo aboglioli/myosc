@@ -2,7 +2,7 @@
 # signed UKI that points at them is written last. systemd-boot counts boot attempts on the new UKI and
 # falls back to the previous one if the new system never reports a healthy boot.
 
-sysupdate := "/usr/lib/systemd/systemd-sysupdate"
+sysupdate := "/usr/libexec/myosc/sysupdate"
 
 [group('update')]
 update *args: _root
@@ -10,8 +10,8 @@ update *args: _root
     set -euo pipefail
     /usr/libexec/myosc/esp-check
     newer=false
-    {{sysupdate}} --verify=no check-new > /dev/null && newer=true
-    {{sysupdate}} --verify=no {{args}} update
+    {{sysupdate}} check-new > /dev/null && newer=true
+    {{sysupdate}} {{args}} update
     if [ "$newer" = true ]; then
         bootctl set-default "" || true
         echo "Reboot to run the new version. Check it with 'myosc status'."
@@ -19,11 +19,11 @@ update *args: _root
 
 [group('update')]
 check-update:
-    {{sysupdate}} --verify=no check-new
+    {{sysupdate}} check-new
 
 [group('update')]
 versions:
-    {{sysupdate}} --verify=no list
+    {{sysupdate}} list
 
 [group('update')]
 status:
@@ -41,7 +41,7 @@ boot-sync: _root
 
 [group('update')]
 vacuum: _root
-    {{sysupdate}} --verify=no vacuum
+    {{sysupdate}} vacuum
 
 [private]
 _root:

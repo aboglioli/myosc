@@ -50,10 +50,20 @@ image_stream() {
     esac
 }
 
+# verify_manifest_signature <SHA256SUMS>: the manifest must be signed by the key in config/trust, which is
+# also the key the installed images use to verify their updates.
+verify_manifest_signature() {
+    local sums=$1 keyring=$SCRIPT_DIR/config/trust/manifest-keyring.pgp
+    [ -s "$keyring" ] || return 0
+    [ -f "$sums.gpg" ] || die "No $(basename "$sums").gpg next to the manifest; download it too or pass --unverified"
+    gpgv --keyring "$keyring" "$sums.gpg" "$sums" 2> /dev/null || die "The signature of $sums is not valid for the manifest key"
+}
+
 verify_checksums() {
     local image=$1 file sums line
     sums=$(dirname "$image")/SHA256SUMS
     [ -f "$sums" ] || die "No SHA256SUMS next to $image; download it with the image or pass --unverified"
+    verify_manifest_signature "$sums"
     while IFS= read -r file; do
         line=$(grep --fixed-strings " $(basename "$file")" "$sums" || true)
         [ -n "$line" ] || die "$(basename "$file") is not listed in $sums"

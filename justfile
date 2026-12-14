@@ -21,9 +21,9 @@ keys:
 vm *args:
     ./vm.sh {{args}}
 
-# Write the newest image to a USB stick or disk (erases it).
-install device:
-    ./install-to-disk.sh {{device}}
+# Write an image to a USB stick or disk (erases it); default image: the newest build.
+install device *image:
+    ./install-to-disk.sh {{device}} {{image}}
 
 # Show how first boot partitions a disk of the given size.
 plan size:
