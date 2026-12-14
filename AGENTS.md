@@ -1,13 +1,296 @@
 # AGENTS.md — working on myosc
 
-`README.md` is for people building and operating myosc; this file is for whoever edits it.
+`README.md` is for people who build, install and operate myosc. This file is for whoever edits the repository:
+how it works, why it is shaped this way, what must not be broken, and how to keep it current. Your own global
+directives still apply; where this file is more specific, it wins inside this tree.
 
-- Base branch `main`. Work in a worktree under `.worktrees/`, named after the branch with `/` replaced by `-`.
-- Conventional commits, one line, signed. Never push, tag or release unless asked.
-- Placeholders in shipped files are `{{NAME}}`, filled at build time; `@x@` and `%x` forms are not used.
-- Run `just check` (shellcheck at style level, feature validation, tests) before committing.
-- Root partitions are labelled `root-<version>` in the shipped image: systemd-sysupdate reads the installed version from the label (`root-@v`). Do not give a shipped slot a fixed name such as `root-a`.
-- The initrd unlock tries the bootstrap key first and falls back to the TPM, so a host keeps booting after `myosc data-seal` kills the bootstrap key.
-- A change to boot, verity, the data partition or `/etc` needs a qemu boot (`just vm fresh`) before it is done; say in the commit or PR what was not booted.
-- Kernel and storage tuning lives in `usr/lib/sysctl.d/50-myosc-*.conf` and the udev rules, split by concern. Do not repeat a value systemd already sets (`50-default.conf`: `rp_filter`, `protected_hardlinks`, `protected_symlinks`, `sysrq`) and do not pin a size the kernel already scales with RAM (`fs.file-max`, `user.max_user_namespaces`). Check that a key exists with `sysctl -N` before adding it.
-- `etc/tmpfiles.d/root.conf` is empty on purpose: it masks Fedora's `z / 555`, which fails on the read-only root at every boot.
+## What this is
+
+An experimental, atomic, read-only Fedora OS built from one `Containerfile` with `dnf5 --installroot`. No
+mkosi, bootc or ostree. It is the sibling of `myosi` (same ideas, mkosi based, more mature) and keeps what proved
+itself there, with the weak spots fixed. Properties the whole design serves:
+
+- A signed UKI (kernel, initrd, cmdline, microcode, signed TPM policy) booted by systemd-boot with our own
+  Secure Boot key; no shim.
+- A read-only erofs root protected by dm-verity. The kernel only accepts a root hash signed by a key in the firmware
+  database (`dm_verity.require_signatures=1`). The root hash is pinned in the signed UKI command line.
+- A/B root slots written by `systemd-sysupdate`, with systemd-boot boot counting and automatic fallback.
+- LUKS2 data partition with btrfs subvolumes for `/var`, `/home`, `/srv` and `/etc`'s writable layer; bootstrap key
+  replaced by TPM2 (PCR 11 signed policy) plus a recovery key through `myosc data-seal`.
+- `/etc` is an overlay: factory defaults (in the verity root) below, what a host changed above.
+- SELinux enforcing, kernel modules signed with the boot key (`module.sig_enforce=1`).
+- `sudo myosc <recipe>` is the operator interface (just recipes shipped in the image).
+
+The repository is public. Never put signing keys, the LUKS bootstrap key, host names, addresses, hardware models,
+serial numbers or per-host incidents into code, comments, docs, commit messages or PR text. Describe the
+mechanism in general terms.
+
+## Workflow
+
+- Base branch `main`. Work in a worktree under `.worktrees/` (gitignored), flat, named after the branch with `/`
+  replaced by `-`: branch `fix/foo-bar` lives in `.worktrees/fix-foo-bar`. Branches are `<type>/<slug>` with the type
+  of the primary commit (`feat`, `fix`, `refactor`, `perf`, `docs`, `test`, `chore`).
+- Conventional commits, one line, scope = area (`boot`, `update`, `release`, `initrd`, `operator`, `build`, a
+  feature name). Mark breaking changes with `!` (artifact names, partition layout, anything that makes an installed
+  host unable to update). Every commit is signed: check the GPG cache first and never start a commit with it cold;
+  ask the owner to warm it. Never add `Co-Authored-By`, "Generated with" or any AI attribution to commits or PR text.
+- Never push, tag, release or open a PR unless asked in the session. Do not tag: releases are cut by the owner.
+- PR descriptions are short prose: what changed, why, what you checked and what you did not. Pass bodies from a file
+  or a quoted heredoc so backticks survive.
+- A repository using SHA-256 object format: CI checks out with a manual `git init --object-format=sha256` step, not
+  `actions/checkout`. Keep that in every workflow job.
+- Run `just check` before committing. It runs shellcheck at style level over every script (the CI image has a newer
+  shellcheck than most hosts, so patterns like `A && B || C` that your copy accepts can fail CI; write `if`), validates
+  the feature and variant directories (`scripts/check-features.sh`) and runs every `tests/*.test.sh`. It needs no build
+  and no root.
+- Workflows are validated with actionlint:
+  `podman run --rm --security-opt label=disable --userns=keep-id -v "$PWD:/repo:ro" -w /repo docker.io/rhysd/actionlint:1.7.7`.
+  Pin third-party actions to a commit SHA with the version in a comment.
+- Say in the PR what you did not build or boot. A change to boot, verity, the data partition, `/etc`, SELinux or the
+  update path needs a qemu boot (`just vm fresh`) to be called done; without one, state that it is untested at runtime.
+  A full build takes close to an hour on a CI runner, so CI does not build on pull requests: `check` runs lint and
+  tests, `release` builds on a tag.
+- Do not write `docs/` content unless asked; durable explanations go here or in `README.md`.
+
+## Repository map
+
+```
+Containerfile        the build, one stage per step; only wires scripts and config together
+build.sh             host entry point: keys, podman build, variants, build args
+vm.sh                boots the newest image in qemu
+install-to-disk.sh   writes an image to a disk after verifying it
+plan-partitions.sh   previews first-boot partitioning for a disk size
+justfile             developer recipes (build, stage, vm, install, check)
+scripts/             build steps; each documents its inputs, environment and usage at the top
+scripts/lib/         sourced libraries: features, image identity, kernel version, overlay, signing keys, build profile, version
+config/image.conf    image identity: name, architecture, Fedora release, release URL, DEFAULT_VARIANT
+config/variants/     named roles: the feature list of each (server, laptop, laptop-nvidia)
+config/features/     one directory per capability; `base` is always included
+config/initrd/       initrd packages, module list and the rootfs laid over it
+config/partitions/   systemd-repart definitions, used by the build and shipped for first boot
+config/boot/         loader.conf
+config/repos/        third-party dnf repositories used at build time
+config/trust/        the public manifest keyring (manifest-keyring.pgp) baked into every image
+tests/               one `*.test.sh` per behaviour; real behaviour, stubs only at the system edge
+.github/workflows/   check.yml (lint and tests on PRs), release.yml (build, sign and publish on a tag)
+keys/, out/          gitignored: signing keys, build output
+```
+
+### Features and variants
+
+A feature (`config/features/<name>/`) may hold `packages.txt`, `packages.remove`, `packages.verify`, `rootfs/`
+(files laid at their final path), `kernel-module.sh`, `cmdline.txt`; all optional. `config/features/README.md` has
+the detail. A variant (`config/variants/<name>.conf`, a `FEATURES="..."` line) is a role: the unit of release,
+naming and updates. `VARIANT=<name> ./build.sh image` builds one. `FEATURES="a b"` instead builds the variant
+`custom`, which no release carries, so it never finds an update. A new capability is a new feature directory; a new
+role is a new variant file. Adding either needs no change to scripts: `scripts/check-features.sh` validates names,
+that variants only name existing features, and that two features never ship different contents for the same path.
+
+Placeholders in shipped files are `{{NAME}}` with `NAME` in `IMAGE_NAME VARIANT IMAGE_ARCH RELEASE_URL
+FEDORA_RELEASE VERSION`, filled by `scripts/apply-overlay.sh`; an unresolved `{{UPPERCASE}}` fails the build.
+Lowercase `{{x}}` is left alone because it is a just expression. `@x@` and `%x` forms are not used. Adding a
+placeholder means adding it to `apply-overlay.sh` and to `KNOWN_PLACEHOLDERS` in `check-features.sh`.
+
+## Build pipeline
+
+`./build.sh image` runs `podman build --target artifacts --output type=local`. Stages: `toolbox` (tools and repos),
+`feature-definitions`, `kernel-modules`, `rootfs`, `initrd`, `sealed-root`, `image`, `artifacts`. `./build.sh rootfs`
+(or `kernel-modules`, `initrd`, `sealed-root`) stops at a stage and tags a local image for inspection.
+
+- **Kernel.** `build-kernel-modules.sh` resolves the newest kernel in the repositories once and writes it to
+  `kernel-version`; `install-packages.sh` installs exactly that kernel (`KERNEL_VERSION_FILE`). Modules and root can
+  never come from different repository states. `installed_kernel_version` fails unless exactly one kernel is present.
+- **Modules.** Out-of-tree modules come out as RPMs (their `Requires: kernel-uname-r` pins the kernel). A recipe that
+  builds nothing fails. `sign-kernel-modules.sh` signs them with the boot key and then verifies each: built for the
+  installed kernel and signed with this build's certificate.
+- **Removals.** `packages.remove` is applied with `rpm --erase --nodeps --noscripts`, deliberately skipping dnf's
+  solver, only for boot-only tools an image booted from a signed UKI never runs. It skips packages that are not
+  installed and fails if the rpm database itself fails. `audit-dependencies.sh` records requirements that dangle
+  afterwards (`unresolved-requirements.txt`); once a real build has been reviewed, turn that into an allowlist so a new
+  dangling requirement fails the build.
+- **Initrd.** Built from `config/initrd/packages.txt` plus `rootfs/`. `modules.txt` lists required modules; a leading
+  `?` marks optional ones (algorithms that may be built in). A required module that does not exist fails the build, and
+  the dependency closure is verified. The initrd has only bash, coreutils and util-linux: **no awk, grep, sed**.
+  Write initrd scripts in bash builtins.
+- **Seal.** `seal-root.sh` makes the erofs and verity tree; `sign-root-hash.sh` signs the root hash; `build-uki.sh`
+  pins the hash on the command line of the signed UKI. `stage-release.sh` re-checks that the UKI pins the root hash it
+  is about to publish.
+- **Manifest.** The `image` stage writes `build-manifest.json` (revision, variant, features, kernel, every package,
+  repository hashes, key fingerprints). It travels with every release.
+- **Compression.** erofs, initrd and release files default to zstd level 3: higher levels cost many times the build
+  time for a few percent of size (level 19 on the root alone took over half an hour on a runner). Override with
+  `EROFS_ZSTD_LEVEL`, `INITRD_ZSTD_LEVEL`, `RELEASE_ZSTD_LEVEL` (1 to 22). `BUILD_MODE=dev` is faster still.
+- The build needs `--security-opt label=disable` (set by `build.sh`): with SELinux active inside the build container,
+  package scriptlets cannot create users once the policy is in the new root.
+
+## Runtime layout and invariants
+
+Read this before changing boot, `/etc`, mounts, units or update behaviour. Mount experiments run under `unshare -m`
+against a loopback filesystem and a fake root, never on the live `/etc`, `/usr` or `/var`: a stray `umount /etc` takes
+a host down.
+
+### Boot path
+
+```
+firmware -> systemd-boot -> signed UKI
+  initrd: veritysetup (root hash from cmdline, signature checked by the kernel) -> /sysroot (erofs)
+          systemd-repart       creates slot B and the data partition on first boot, grows data to the disk
+          myosc-unlock-data    /usr/libexec/myosc/unlock-data: find-data-partition, then bootstrap key, then TPM2
+          sysroot-.etc.mount   btrfs subvolume /etc -> /sysroot/.etc
+          myosc-etc-prepare    mkdir the layers, apply queued etc resets, stamp SELinux labels
+          sysroot-etc.mount    overlay: lower /usr/share/factory/etc, upper /.etc/etc, work /.etc/.work
+  root:   var, home, srv mounts (explicit units); efi.mount from the generator; multi-user.target
+```
+
+- **Why `/etc` is assembled in the initrd.** PID 1 reads `/etc/selinux/config` and `system.conf` synchronously at
+  startup, so nothing in the running system can mount over `/etc` in time. The overlay mounts are inherited across
+  the pivot and are not owned by a unit in the real system.
+- **Overlay rules (verified, load-bearing).** `workdir` and `upperdir` must be on the same mount and, on btrfs, the
+  same subvolume, or every copy-up fails with `EXDEV`. Neither may contain the other, so the subvolume mounts at
+  `/.etc` and holds `etc/` and `.work/` as siblings. The upper is stamped `etc_t` before the overlay mounts, or `/etc`
+  comes up `unlabeled_t`. `IgnoreOnIsolate=yes` on the mounts keeps `initrd-cleanup` from stopping them before the pivot.
+  Copy-up is per file and permanent until reset; deleting a factory file leaves a whiteout.
+- **Never edit the upper of a mounted overlay.** `myosc etc-reset` therefore only queues paths in `/.etc/reset.queue`;
+  `apply-etc-reset` in the initrd removes them before the overlay mounts, skipping any path that is unsafe or reached
+  through a symlink.
+- **Do not point generator inputs into `/home`.** Generators run before any mount.
+- **No gpt-auto.** `systemd-gpt-auto-generator` is unreliable on verity installs, so `/var`, `/home`, `/srv` are explicit
+  units with their own options.
+
+### Partitions and A/B
+
+`config/partitions/*.conf`: ESP, root A and B (each with verity and a verity signature partition), data. The build
+set is the first four; the runtime set (all eight) ships in the root and initrd for first boot. The first four must
+keep `Type=` and `Label=` identical between the two sets or first boot would not match them. No test checks this yet; a drift check in `scripts/check-features.sh` would be a good addition.
+**Root partitions are labelled `root-<version>`**: sysupdate reads the installed version from the label (`root-@v`).
+Never give a shipped slot a fixed name such as `root-a`. GPT labels are limited to 36 characters, which bounds the
+version string (`validate_version` enforces it: `-rc.N` and `-beta.N` fit, `-alpha.N` does not).
+
+### Data disk and secrets
+
+- `config/features/base/rootfs/usr/libexec/myosc/data-seal` enrols TPM2 against the signed PCR 11 policy, **proves the
+  TPM unlocks the disk** with `systemd-cryptsetup attach ... tpm2-device=auto,headless=yes,readonly`, creates or asks for
+  the recovery key, and only then kills the bootstrap slot, authorized by the recovery key. It is idempotent. Killing a
+  slot must be authorized by a different slot.
+- The initrd unlock tries the bootstrap key first and falls back to the TPM, so a host keeps booting after `data-seal`.
+- `find-data-partition` identifies the data partition from the root's PARTUUID (from the `roothash=` on the cmdline), on
+  the same disk, and refuses ambiguity. Do not select by label alone: every myosc disk shares labels.
+- The bootstrap key is public in every release artifact (initrd on the ESP). A host is protected only after `data-seal`;
+  `myosc security-check` reports it. Only the booted disk's data partition is unlocked: there is no multi-disk pool
+  or extra-disk unlock yet (myosi has it, `myosi-data-attach`).
+
+### The ESP
+
+`/efi` is generated by `myosc-esp-mount` from the `LoaderDevicePartUUID` EFI variable (the PARTUUID systemd-boot was
+loaded from) and mounted by PARTUUID. A static `efi.mount` bound to `by-partlabel/esp` would mount the wrong ESP when
+two myosc disks are attached (installer media, a cloned disk) and `sysupdate` would write the UKI to the wrong disk
+and report success. Without the variable nothing mounts and the update tools refuse to write. `esp-check` compares
+`LoaderDevicePartUUID` to the PARTUUID of the `/efi` mount; `update` and `boot-sync` call it first.
+
+### Update, health, rollback
+
+- `myosc update` runs `systemd-sysupdate` through `/usr/libexec/myosc/sysupdate`, which passes `--verify=yes` when a
+  manifest keyring is present and refuses otherwise (override: `MYOSC_INSECURE_UPDATE=1`, a conscious choice).
+  Transfers fetch with `url-file` from `{{RELEASE_URL}}` and match `{{IMAGE_NAME}}-{{VARIANT}}_@v_...`; a host only sees
+  its own variant. The signed UKI is written last.
+- A new version boots with three tries. `myosc-health.service` runs the base checks plus executables in
+  `/usr/lib/myosc/health.d` and `/etc/myosc/health.d`, ordered before `boot-complete.target`;
+  `systemd-bless-boot` only marks the entry good when they pass. Blessing renames the entry on the ESP, so `init_t`
+  needs rights on `dosfs_t`: `usr/share/myosc/selinux/myosc.cil`, installed by `configure-rootfs.sh` with
+  `semodule --noreload --install` in the chroot.
+- `rollback` modes: `once` (previous version one boot, `bootctl set-oneshot`), `pin` (`set-default`), `unpin`
+  (`set-default ""` unsets it). `update` unpins when a newer version exists. It skips exhausted `+0-N` entries and
+  entries of other variants.
+- A/B rolls back the root only. `/etc` and `/var` are not versioned, so a migration done by a newer version stays after
+  a rollback. Keep migrations backward compatible.
+- A signed manifest proves who published, not freshness. sysupdate never installs an older version than it holds; a
+  withheld manifest only keeps a host where it is.
+
+### Operator interface
+
+Recipes are `*.just` files under `usr/share/myosc/just` (and `/etc/myosc/just` on a host), imported by `/usr/bin/myosc`
+with `set positional-arguments`. Rules:
+
+- Never interpolate user input into shell with `{{name}}`. Use exported parameters (`user-create $name`) or `"$@"`.
+- Anything that can lock people out goes through `user-guard` (`name-valid`, `can-forget`, `can-lock-root`): not the
+  operator's own account, not the last administrator who can log in, and root is locked only if a wheel user has a
+  password, a real shell and an unexpired account.
+- `bridge-setup create` copies static addressing from the profile it replaces and restores the old profile when the
+  uplink does not return within `UPLINK_TIMEOUT` (default 40 s).
+- `security-check` and `health-check` are written as checks: **a check that cannot run is a failure**, never a skip.
+
+## Keys, signing and releases
+
+- Keys in `keys/` (gitignored): `boot.key`/`boot.crt` (Secure Boot, UKI, modules), `pcr.key` (signed TPM policy),
+  `data.key` (bootstrap LUKS key). `build.sh keys` creates missing ones for local builds. Release builds set
+  `MYOSC_REQUIRE_KEYS=1` and fail instead of creating any, because a release signed by new keys would orphan every host.
+  `scripts/restore-keys.sh` rebuilds `keys/` from CI secrets and validates that they belong together.
+- The update manifest has its own key (`scripts/generate-manifest-key.sh`; public half committed as
+  `config/trust/manifest-keyring.pgp`, private half in the secret `MYOSC_MANIFEST_KEY`). The generator refuses to
+  overwrite the keyring: replacing it in one step strands every installed host. Rotation needs an image that trusts
+  both keys first.
+- Release workflow (`release.yml`): a tag `YYYY.MM.DD.NN` or `-rc.N` / `-beta.N` starts it. `plan` runs checks,
+  validates the tag and creates a **draft** release; `build` is a matrix over `config/variants` and uploads each
+  variant with `SHA256SUMS.<variant>` after comparing remote asset names and sizes; `publish` merges the manifests,
+  signs `SHA256SUMS` (`SHA256SUMS.gpg`), checks that the release holds exactly the listed files, deletes the partial
+  manifests, publishes, and sets `latest` on the highest stable tag. Only a push event on a tag publishes; a manual run
+  builds one variant with throwaway keys and uploads nothing.
+- GitHub release assets are limited to 2000 MiB each: `stage-release.sh` splits the disk image into `.partNN` files
+  of `PART_SIZE`. The installer joins them. If a root approaches the limit, raise compression before splitting more.
+- `stage-release.sh` requires an empty or new release directory, checks required artifacts, and finishes with
+  `verify_release` (checksums, `zstd --test`, size limit). Keep it that strict.
+
+## Tests
+
+`tests/*.test.sh` each end with `<name>: ok`. They run real scripts against temporary directories, loopback files,
+and stubs only for tools that need privileges or hardware (`rpm`, `getent`, `passwd`, `nmcli`). Examples worth copying:
+`data-seal` against a loopback LUKS file through a pty, `semodule` against a throwaway chroot, mount logic under
+`unshare -m`. Add or extend a test with every behaviour change. Test names read like sentences. Shared helpers do not
+live in helper files; keep them in the test that uses them.
+
+What no test here covers (needs a build or hardware): blessing under enforcing SELinux, TPM-only boot after
+`data-seal`, the ESP generator at boot, `update` and `rollback` on a real two-version feed, the release workflow on a
+runner. Do not claim these work; say they were not exercised.
+
+## Keeping the repository current
+
+- **Fedora release.** `config/image.conf` `FEDORA_RELEASE`; repos in `config/repos` and `toolbox` follow it. After a
+  bump, rerun the full build and check `packages.verify`, the module build and the initrd module list.
+- **Versions.** Use the latest stable of everything, and check what is current; pin container images and actions to
+  specific versions (actions by commit SHA). Never `:latest`.
+- **Initrd modules.** Module names change between kernels. `copy-initrd-modules.sh` fails on a missing required module;
+  when it does, check the module against the new kernel and either rename it or mark it `?` if it is built in.
+- **Kernel tuning.** Lives in `usr/lib/sysctl.d/50-myosc-*.conf` and udev rules, split by concern. Do not repeat a value
+  systemd already sets (`rp_filter`, `protected_hardlinks`, `protected_symlinks`, `sysrq`) and do not pin a size the
+  kernel scales with RAM. Check a key exists with `sysctl -N`. `etc/tmpfiles.d/root.conf` is empty on purpose: it masks
+  Fedora's `z / 555`, which fails on the read-only root at every boot.
+- **Documentation.** Behaviour users rely on goes in `README.md`; rationale, invariants and gotchas go here. When you
+  move a section, fix every reference, including comments in units and scripts. Comments in code state the rule or
+  the reason in general terms and must outlive the ticket, PR or conversation that caused them.
+- **Lessons.** When a bug teaches something, add the rule to the section it belongs to, in general terms. Remove
+  entries that are no longer true.
+
+## Decisions and exceptions
+
+These are deliberate; do not "fix" them.
+
+| Item | State | Why |
+|---|---|---|
+| No shim, own key as PK/KEK/db | accepted | Full control of the chain; enrolment is never forced, a host is unprotected until enrolled and `security-check` says so |
+| `rpm --erase --nodeps --noscripts` for `packages.remove` | accepted | The solver refuses to remove packages a protected one merely suggests; the audit records what dangles |
+| Public bootstrap LUKS key | accepted | Needed to boot a fresh install unattended; `data-seal` retires it |
+| Static ESP mount | declined | Wrong-ESP hazard, see "The ESP" |
+| `UnifiedKernelImages` built by `ukify` in our pipeline | rule | Distribution kernel-install hooks need a live systemd and `/proc` |
+| `-alpha.N` prereleases | rejected | Partition label limit |
+| zstd level 3 by default | accepted | Time over a few percent of size; configurable |
+| Single-disk data unlock | gap | Multi-disk pools and extra encrypted disks need a service like myosi's data-attach |
+| `FEATURES=` builds named `custom` | rule | Never matches a release, so a local experiment can never update itself |
+| Power policy tools such as TLP or `powertop --auto-tune` | declined (carried over from myosi) | `power-profiles-daemon` owns it in the `laptop` feature; a second tool would fight it |
+
+## Relation to myosi
+
+myosi (`../myosi`) is the mkosi-based sibling and the source of most features and lessons. Compare before inventing:
+the sysext layer, `myosi-data-attach` (multi-disk LUKS and btrfs pool), `bridge-create`, desktop and NVIDIA details live
+there first. Differences to keep straight: myosc has no sysexts (features are built into one image per variant), builds
+from a `Containerfile`, mounts `/efi` by boot PARTUUID, verifies a signed manifest, and gates blessing on a health check.
+When a lesson from one applies to the other, port it and say so in the commit.
