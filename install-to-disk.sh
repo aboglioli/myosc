@@ -2,8 +2,9 @@
 # Writes the newest image from out/ to a block device: a USB stick to boot from, or an internal disk to
 # install on. First boot grows the partitions to the size of the device.
 #
-# Usage: install-to-disk.sh <device>
+# Usage: install-to-disk.sh <device> [image]
 #   device   whole disk, for example /dev/sdb; everything on it is erased
+#   image    a .raw or .raw.zst file, for example one downloaded from a release; default: the newest in out/
 
 set -euo pipefail
 
@@ -35,13 +36,22 @@ confirm_erase() {
     [ "$answer" = "$device" ] || die "not confirmed"
 }
 
+write_image() {
+    local image=$1 device=$2
+    case $image in
+        *.zst) zstd --decompress --stdout "$image" | sudo dd of="$device" bs=4M conv=fsync status=progress ;;
+        *) sudo dd if="$image" of="$device" bs=4M conv=fsync status=progress ;;
+    esac
+}
+
 main() {
-    local device=${1:?usage: install-to-disk.sh <device>} image
-    image=$(newest_image)
+    local device=${1:?usage: install-to-disk.sh <device> [image]} image=${2:-}
+    [ -n "$image" ] || image=$(newest_image)
     [ -n "$image" ] || die "no image in $OUTPUT_DIR, build one first"
+    [ -f "$image" ] || die "$image does not exist"
     require_removable_target "$device"
     confirm_erase "$device"
-    sudo dd if="$image" of="$device" bs=4M conv=fsync status=progress
+    write_image "$image" "$device"
     sudo partprobe "$device"
     echo "Wrote $image to $device."
 }

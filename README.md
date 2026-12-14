@@ -166,7 +166,30 @@ and `/etc/myosc/just` is imported, so a feature adds recipes by shipping a file.
 `myosc update` is an A/B update through `systemd-sysupdate` (`usr/lib/sysupdate.d`): the new root, verity tree and
 signature go to the idle slot and the signed UKI is written last, with three boot tries. `myosc boot-sync` copies the image's signed systemd-boot to the ESP after an update that changes it. systemd-boot falls
 back to the previous UKI if the new system never boots. `scripts/stage-release.sh` turns the build output
-into the files and `SHA256SUMS` the transfers download; edit the `Path=` of the transfers to your release URL.
+into the files and `SHA256SUMS` the transfers download, and the compressed disk image to install from.
+
+## Releases
+
+Pushing a tag `YYYY.MM.DD.NN` (`-rc.N` for a prerelease) runs `.github/workflows/release.yml`: it builds the image
+with the keys in the repository secrets, runs `scripts/stage-release.sh` and publishes the files as a GitHub Release.
+Installed systems update from `releases/latest/download/` (`RELEASE_URL` in `config/image.conf`), which skips
+prereleases and drafts, so a release only becomes the update target once every file is uploaded. Running the
+workflow by hand builds with throwaway keys and uploads nothing.
+
+The workflow needs four repository secrets, each the base64 of a file in `keys/`: `MYOSC_BOOT_KEY`
+(`boot.key`), `MYOSC_BOOT_CRT` (`boot.crt`), `MYOSC_PCR_KEY` (`pcr.key`) and `MYOSC_DATA_KEY` (`data.key`).
+Use the same keys for every release: hosts trust the boot certificate and unlock the disk with the data key.
+
+```bash
+base64 --wrap=0 keys/boot.key | gh secret set MYOSC_BOOT_KEY
+base64 --wrap=0 keys/boot.crt | gh secret set MYOSC_BOOT_CRT
+base64 --wrap=0 keys/pcr.key | gh secret set MYOSC_PCR_KEY
+base64 --wrap=0 keys/data.key | gh secret set MYOSC_DATA_KEY
+```
+
+To install from a release, download `myosc_<version>_x86-64.raw.zst` and write it with
+`./install-to-disk.sh /dev/sdX myosc_<version>_x86-64.raw.zst`. When the image is split in `.raw.zst.part00`,
+`.part01`, ... files, join them first: `cat myosc_<version>_x86-64.raw.zst.part* > myosc_<version>_x86-64.raw.zst`.
 
 ## Security chain
 
