@@ -65,7 +65,7 @@ jobs:
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache
           sudo mkdir -p /mnt/containers /etc/containers
-          printf '[storage]\ndriver = "overlay"\ngraphroot = "/mnt/containers"\n' | sudo tee /etc/containers/storage.conf > /dev/null
+          printf '[storage]\ndriver = "overlay"\nrunroot = "/run/containers/storage"\ngraphroot = "/mnt/containers"\n' | sudo tee /etc/containers/storage.conf > /dev/null
 
       - name: Build
         run: |
