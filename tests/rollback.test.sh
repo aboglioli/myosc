@@ -15,26 +15,27 @@ cat > "$WORK/bin/bootctl" <<'STUB'
 echo "$*" > "$STUB_BOOTCTL"
 STUB
 chmod +x "$WORK/libexec/rollback" "$WORK/libexec/esp-check" "$WORK/bin/bootctl"
-printf 'IMAGE_ID=demo\nIMAGE_VERSION=2026.12.10.01\n' > "$WORK/os-release"
+printf 'IMAGE_ID=demo\nVARIANT_ID=role\nIMAGE_VERSION=2026.12.10.01\n' > "$WORK/os-release"
 export PATH="$WORK/bin:$PATH" ENTRY_DIR="$WORK/entries" OS_RELEASE="$WORK/os-release" STUB_BOOTCTL="$WORK/bootctl.out"
 
 assert_equal() {
     [ "$1" = "$2" ] || { echo "FAIL $3: expected '$1', got '$2'" >&2; exit 1; }
 }
 
-for entry in demo_2026.12.01.01_x86-64.efi demo_2026.12.05.01_x86-64.efi demo_2026.12.07.01_x86-64+0-3.efi \
-    demo_2026.12.10.01_x86-64.efi demo_2026.12.12.01_x86-64+3.efi; do
+for entry in demo-role_2026.12.01.01_x86-64.efi demo-role_2026.12.05.01_x86-64.efi demo-role_2026.12.07.01_x86-64+0-3.efi \
+    demo-role_2026.12.10.01_x86-64.efi demo-role_2026.12.12.01_x86-64+3.efi; do
     touch "$WORK/entries/$entry"
 done
+touch "$WORK/entries/demo-other_2026.12.09.01_x86-64.efi"
 
 "$WORK/libexec/rollback" > /dev/null
-assert_equal "set-oneshot demo_2026.12.05.01_x86-64.efi" "$(cat "$STUB_BOOTCTL")" "one-shot goes to the newest older good image"
+assert_equal "set-oneshot demo-role_2026.12.05.01_x86-64.efi" "$(cat "$STUB_BOOTCTL")" "one-shot goes to the newest older good image"
 "$WORK/libexec/rollback" pin > /dev/null
-assert_equal "set-default demo_2026.12.05.01_x86-64.efi" "$(cat "$STUB_BOOTCTL")" "pin sets the default"
+assert_equal "set-default demo-role_2026.12.05.01_x86-64.efi" "$(cat "$STUB_BOOTCTL")" "pin sets the default"
 "$WORK/libexec/rollback" unpin > /dev/null
 assert_equal "set-default " "$(cat "$STUB_BOOTCTL")" "unpin clears the default"
 
-rm "$WORK/entries/demo_2026.12.05.01_x86-64.efi" "$WORK/entries/demo_2026.12.01.01_x86-64.efi"
+rm "$WORK/entries/demo-role_2026.12.05.01_x86-64.efi" "$WORK/entries/demo-role_2026.12.01.01_x86-64.efi"
 if "$WORK/libexec/rollback" > /dev/null 2>&1; then
     echo "FAIL: nothing older should fail" >&2
     exit 1

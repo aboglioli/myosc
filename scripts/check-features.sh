@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks the configuration without building: every feature holds only files the build understands,
-# its package lists and kernel-module recipe are well formed, the default features exist, and every
+# its package lists and kernel-module recipe are well formed, every variant names features that exist, and every
 # {{PLACEHOLDER}} in an overlay is one the build fills in, and no two features ship different contents for
 # the same path.
 #
@@ -22,7 +22,7 @@ source "$LIB_DIR/features.sh"
 source "$LIB_DIR/entry-list.sh"
 
 readonly KNOWN_FILES=(packages.txt packages.verify packages.remove rootfs kernel-module.sh cmdline.txt)
-readonly KNOWN_PLACEHOLDERS=(IMAGE_NAME IMAGE_ARCH RELEASE_URL FEDORA_RELEASE VERSION)
+readonly KNOWN_PLACEHOLDERS=(IMAGE_NAME VARIANT IMAGE_ARCH RELEASE_URL FEDORA_RELEASE VERSION)
 
 failures=0
 
@@ -77,15 +77,22 @@ check_overlay_collisions() {
     done
 }
 
-check_default_features() {
-    local feature
-    for feature in $DEFAULT_FEATURES; do
-        [ -d "$FEATURES_DIR/$feature" ] || fail "DEFAULT_FEATURES names '$feature', which does not exist"
+check_variants() {
+    local variant name features feature
+    [ -f "$CONFIG/variants/$DEFAULT_VARIANT.conf" ] || fail "DEFAULT_VARIANT '$DEFAULT_VARIANT' has no file in $CONFIG/variants"
+    for variant in "$CONFIG"/variants/*.conf; do
+        name=$(basename "$variant" .conf)
+        [[ $name =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || fail "variant '$name' is not lowercase words joined by hyphens"
+        [ "$name" != custom ] || fail "variant 'custom' is reserved for local builds"
+        features=$(variant_features "$CONFIG/variants" "$name") || { fail "variant '$name' cannot be read"; continue; }
+        for feature in $features; do
+            [ -d "$FEATURES_DIR/$feature" ] || fail "variant '$name' names '$feature', which does not exist"
+        done
     done
 }
 
 main() {
-    local feature
+    local feature variant
     local -a defaults
     for feature in $(find "$FEATURES_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort); do
         check_known_files "$feature"
@@ -94,10 +101,14 @@ main() {
         check_placeholders "$feature"
     done
     check_overlay_collisions
-    check_default_features
+    check_variants
     [ "$failures" -eq 0 ] || return 1
-    read -ra defaults <<< "$DEFAULT_FEATURES"
-    selected_features "${defaults[@]}" | tr '\n' ' '
+    for variant in "$CONFIG"/variants/*.conf; do
+        read -ra defaults <<< "$(variant_features "$CONFIG/variants" "$(basename "$variant" .conf)")"
+        printf '%s: ' "$(basename "$variant" .conf)"
+        selected_features "${defaults[@]}" | tr '\n' ' '
+        echo
+    done
     echo "ok"
 }
 

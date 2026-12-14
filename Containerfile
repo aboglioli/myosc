@@ -47,8 +47,9 @@ RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
 
 FROM toolbox AS rootfs
 ARG VERSION=dev
+ARG VARIANT
 ARG FEATURES
-ENV VERSION=${VERSION} LOCAL_RPMS=/kernel-modules/rpms
+ENV VERSION=${VERSION} VARIANT=${VARIANT} LOCAL_RPMS=/kernel-modules/rpms
 
 COPY scripts/install-packages.sh scripts/feature-files.sh /scripts/
 COPY --from=feature-definitions /definitions /config/features
@@ -123,10 +124,11 @@ RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \
 
 FROM toolbox AS image
 ARG VERSION=dev
+ARG VARIANT
 ARG SOURCE_DATE_EPOCH=0
 ARG EXTRA_CMDLINE=
 ARG FEATURES
-ENV VERSION=${VERSION} SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} EXTRA_CMDLINE=${EXTRA_CMDLINE}
+ENV VERSION=${VERSION} VARIANT=${VARIANT} SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} EXTRA_CMDLINE=${EXTRA_CMDLINE}
 
 COPY scripts/ /scripts/
 COPY config/boot /config/boot

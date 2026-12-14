@@ -5,5 +5,5 @@ ID_LIKE=fedora
 VERSION_ID={{VERSION}}
 IMAGE_ID={{IMAGE_NAME}}
 IMAGE_VERSION={{VERSION}}
-VARIANT_ID=base
+VARIANT_ID={{VARIANT}}
 HOME_URL="https://github.com/aboglioli/myosc"

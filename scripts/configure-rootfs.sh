@@ -22,6 +22,7 @@ stamp_image_version() {
     mkdir -p "$root/usr/share/myosc"
     cat > "$root/usr/share/myosc/version" <<VERSION_FILE
 IMAGE_NAME=$IMAGE_NAME
+IMAGE_VARIANT=$VARIANT
 IMAGE_VERSION=$VERSION
 FEDORA_RELEASE=$FEDORA_RELEASE
 KERNEL_VERSION=$(installed_kernel_version "$root")

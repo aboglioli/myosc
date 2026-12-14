@@ -11,7 +11,9 @@
 # Environment (all optional):
 #   MYOSC_VERSION        image version, default: today's date plus .01
 #   SOURCE_DATE_EPOCH   timestamp baked into the artifacts, default: time of the last commit
-#   FEATURES            features from config/features to include besides base, default: DEFAULT_FEATURES in config/image.conf; set it empty for base only
+#   VARIANT             the role to build, one of config/variants (default: DEFAULT_VARIANT in config/image.conf); it names the artifacts and picks the features
+#   FEATURES            features from config/features to include besides base, instead of those of the variant; the build is then the variant "custom",
+#                       which no release carries, so it never finds an update; set it empty for base only
 #   MYOSC_REQUIRE_KEYS  set to refuse to create keys: the build fails when one is missing, as a release must be signed with the existing keys
 #   BUILD_MODE          release (default): best compression; dev: fast to build, larger artifacts
 #   EXTRA_CMDLINE       kernel arguments appended to the UKI command line, e.g. "console=ttyS0"
@@ -21,6 +23,10 @@ set -euo pipefail
 cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 
 IMAGE_CONFIG=$PWD/config/image.conf
+if [ -n "${FEATURES+set}" ]; then
+    [ -z "${VARIANT:-}" ] || [ "$VARIANT" = custom ] || { echo "FEATURES replaces the features of a variant: unset VARIANT, or build the variant as it is" >&2; exit 1; }
+    export VARIANT=custom
+fi
 # shellcheck source=scripts/lib/image-identity.sh
 source scripts/lib/image-identity.sh
 FEATURES_DIR=$PWD/config/features
@@ -33,7 +39,12 @@ readonly KEYS_DIR=keys
 readonly OUTPUT_DIR=out
 readonly VERSION=${MYOSC_VERSION:-$(date -u +%Y.%m.%d).01}
 readonly SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date -u +%s)}
-readonly FEATURES=${FEATURES-$DEFAULT_FEATURES}
+if [ "$VARIANT" = custom ]; then
+    readonly FEATURES=${FEATURES:-}
+else
+    FEATURES=$(variant_features "$PWD/config/variants" "$VARIANT") || exit 1
+    readonly FEATURES
+fi
 readonly EXTRA_CMDLINE=${EXTRA_CMDLINE:-}
 readonly BUILD_MODE=${BUILD_MODE:-release}
 
@@ -87,6 +98,7 @@ podman_build() {
         --security-opt label=disable \
         --build-arg "FEDORA_RELEASE=$FEDORA_RELEASE" \
         --build-arg "VERSION=$VERSION" \
+        --build-arg "VARIANT=$VARIANT" \
         --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
         --build-arg "FEATURES=$FEATURES" \
         --build-arg "EXTRA_CMDLINE=$EXTRA_CMDLINE" \
@@ -104,7 +116,7 @@ main() {
         keys) create_keys ;;
         rootfs | kernel-modules | initrd | sealed-root)
             create_keys
-            podman_build "$command" --tag "$IMAGE_NAME-$command"
+            podman_build "$command" --tag "$IMAGE_NAME-$VARIANT-$command"
             ;;
         image)
             create_keys

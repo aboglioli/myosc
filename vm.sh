@@ -30,7 +30,7 @@ readonly TPM_DIR=$OUTPUT_DIR/vm-tpm
 readonly FIRMWARE_DIR=/usr/share/edk2/ovmf
 
 newest_image() {
-    find "$OUTPUT_DIR" -name "${IMAGE_NAME}_*.raw" -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2
+    find "$OUTPUT_DIR" -name "${IMAGE_NAME}-*_*.raw" -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2
 }
 
 prepare_disk() {

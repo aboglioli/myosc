@@ -25,14 +25,15 @@ running_version() {
 }
 
 # entry_versions: "<version> <file>" for every usable entry, counters stripped from the version.
+ENTRY_PREFIX=
 entry_versions() {
     local file name version
-    for file in "$ENTRY_DIR"/"${IMAGE_NAME}"_*.efi; do
+    for file in "$ENTRY_DIR"/"${ENTRY_PREFIX}"_*.efi; do
         [ -e "$file" ] || continue
         name=$(basename "$file" .efi)
         [[ $name =~ \+0(-[0-9]+)?$ ]] && continue
         name=${name%%+*}
-        version=${name#"${IMAGE_NAME}_"}
+        version=${name#"${ENTRY_PREFIX}_"}
         version=${version%_*}
         echo "$version $(basename "$file")"
     done
@@ -47,9 +48,9 @@ previous_entry() {
 }
 
 main() {
-    local action=${1:-once} running previous id IMAGE_NAME
+    local action=${1:-once} running previous id
     # shellcheck source=/dev/null
-    IMAGE_NAME=$(. "$OS_RELEASE" && echo "$IMAGE_ID")
+    ENTRY_PREFIX=$(. "$OS_RELEASE" && echo "$IMAGE_ID-$VARIANT_ID")
     "$(dirname "$0")/esp-check"
     case $action in
         unpin)
