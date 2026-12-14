@@ -1,0 +1,93 @@
+name: release
+
+# Pushing a calver tag (YYYY.MM.DD.NN, or YYYY.MM.DD.NN-rc.N for a prerelease) builds the image, signs it
+# with the keys in the repository secrets and publishes it as a GitHub Release. Installed systems update
+# from releases/latest/download/, which excludes prereleases and drafts. Running the workflow by hand
+# builds with throwaway keys and uploads nothing.
+
+on:
+  push:
+    tags:
+      - '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9][0-9]'
+      - '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9][0-9]-*'
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    env:
+      IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/') }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check out
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)" \
+            fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+
+      - name: Install just
+        uses: extractions/setup-just@v3
+
+      - name: Check
+        run: just check
+
+      - name: Resolve the version
+        run: |
+          if [ "$IS_RELEASE" = true ]; then
+            echo "MYOSC_VERSION=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+          else
+            echo "MYOSC_VERSION=$(date -u +%Y.%m.%d).00" >> "$GITHUB_ENV"
+          fi
+
+      - name: Restore the signing keys
+        if: env.IS_RELEASE == 'true'
+        env:
+          BOOT_KEY: ${{ secrets.MYOSC_BOOT_KEY }}
+          BOOT_CRT: ${{ secrets.MYOSC_BOOT_CRT }}
+          PCR_KEY: ${{ secrets.MYOSC_PCR_KEY }}
+          DATA_KEY: ${{ secrets.MYOSC_DATA_KEY }}
+        run: scripts/restore-keys.sh keys
+
+      - name: Make room for the build
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache
+          sudo mkdir -p /mnt/containers /etc/containers
+          printf '[storage]\ndriver = "overlay"\ngraphroot = "/mnt/containers"\n' | sudo tee /etc/containers/storage.conf > /dev/null
+
+      - name: Build
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          sudo --preserve-env=MYOSC_VERSION,SOURCE_DATE_EPOCH ./build.sh image
+
+      - name: Stage the release files
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" out keys
+          scripts/stage-release.sh out release "$MYOSC_VERSION"
+          ls -lh release
+
+      - name: Publish the release
+        if: env.IS_RELEASE == 'true'
+        run: |
+          prerelease=false
+          case $GITHUB_REF_NAME in *-*) prerelease=true ;; esac
+          gh release create "$GITHUB_REF_NAME" release/* --title "$GITHUB_REF_NAME" --notes "" \
+            --draft --prerelease="$prerelease"
+          latest=false
+          newest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName' \
+            | { cat; echo "$GITHUB_REF_NAME"; } | sort -V | tail -n 1)
+          if [ "$prerelease" = false ] && [ "$newest" = "$GITHUB_REF_NAME" ]; then latest=true; fi
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest="$latest"

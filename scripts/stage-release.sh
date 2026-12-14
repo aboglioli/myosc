@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Turns the build artifacts into the files `myosc update` downloads: the root, verity tree and verity
 # signature as compressed partition images named with the partition UUID that sysupdate writes into the
-# partition table, the signed UKI, and the SHA256SUMS manifest that sysupdate verifies them against.
+# partition table, the signed UKI, the compressed full disk image to install from (split in parts when it
+# exceeds the size GitHub accepts for one release file), and the SHA256SUMS manifest of all of them.
 #
 # Usage: stage-release.sh <artifacts-dir> <release-dir> <version>
 
@@ -14,8 +15,20 @@ source "$LIB_DIR/image-identity.sh"
 # shellcheck source=lib/partition-uuid.sh
 source "$LIB_DIR/partition-uuid.sh"
 
+readonly PART_SIZE=1900M
+readonly PART_LIMIT_BYTES=$((2000 * 1024 * 1024))
+
 compress() {
     zstd --quiet --force -19 --threads=0 -o "$2" "$1"
+}
+
+stage_disk_image() {
+    local image=$1 release=$2 compressed
+    compressed=$release/$(basename "$image").zst
+    compress "$image" "$compressed"
+    [ "$(stat -c %s "$compressed")" -le "$PART_LIMIT_BYTES" ] && return
+    split --bytes="$PART_SIZE" --suffix-length=2 --numeric-suffixes "$compressed" "$compressed.part"
+    rm "$compressed"
 }
 
 main() {
@@ -30,6 +43,7 @@ main() {
     compress "$artifacts/root.verity-sig" "$release/$(artifact_name "$version" .verity-sig.raw.zst)"
     cp "$artifacts/$(artifact_name "$version" .efi)" "$release/"
     cp "$artifacts/boot.der" "$release/"
+    stage_disk_image "$artifacts/$(artifact_name "$version" .raw)" "$release"
 
     (cd "$release" && sha256sum -- * | grep -v ' SHA256SUMS$' > SHA256SUMS)
 }
