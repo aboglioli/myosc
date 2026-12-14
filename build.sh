@@ -100,6 +100,7 @@ podman_build() {
         --build-arg "FEDORA_RELEASE=$FEDORA_RELEASE" \
         --build-arg "VERSION=$VERSION" \
         --build-arg "VARIANT=$VARIANT" \
+        --build-arg "GIT_REVISION=$(git rev-parse HEAD 2> /dev/null || echo unknown)" \
         --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
         --build-arg "FEATURES=$FEATURES" \
         --build-arg "EXTRA_CMDLINE=$EXTRA_CMDLINE" \

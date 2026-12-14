@@ -38,7 +38,7 @@ require_empty_directory() {
 
 require_artifacts() {
     local artifacts=$1 version=$2 file
-    for file in root.hash root.erofs root.verity root.verity-sig boot.der "$(artifact_name "$version" .efi)" "$(artifact_name "$version" .raw)"; do
+    for file in root.hash root.erofs root.verity root.verity-sig boot.der build-manifest.json "$(artifact_name "$version" .efi)" "$(artifact_name "$version" .raw)"; do
         [ -s "$artifacts/$file" ] || die "Missing artifact: $artifacts/$file" || return 1
     done
 }
@@ -89,6 +89,7 @@ main() {
     compress "$artifacts/root.verity-sig" "$release/$(artifact_name "$version" .verity-sig.raw.zst)"
     cp "$artifacts/$(artifact_name "$version" .efi)" "$release/"
     cp "$artifacts/boot.der" "$release/"
+    cp "$artifacts/build-manifest.json" "$release/$(artifact_name "$version" .build-manifest.json)"
     stage_disk_image "$artifacts/$(artifact_name "$version" .raw)" "$release"
 
     (cd "$release" && sha256sum -- * | grep -v ' SHA256SUMS$' > SHA256SUMS)

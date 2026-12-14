@@ -21,6 +21,7 @@ make_artifacts() {
     head -c 4096 /dev/urandom > "$ARTIFACTS/root.verity-sig"
     head -c 300000 /dev/urandom > "$ARTIFACTS/myosc-laptop-nvidia_${VERSION}_x86-64.raw"
     echo der > "$ARTIFACTS/boot.der"
+    echo "{}" > "$ARTIFACTS/build-manifest.json"
     printf 'quiet roothash=%s' "$hash" > "$WORK/cmdline"
     cp /bin/true "$WORK/uki"
     objcopy --add-section ".cmdline=$WORK/cmdline" "$WORK/uki" "$ARTIFACTS/myosc-laptop-nvidia_${VERSION}_x86-64.efi"

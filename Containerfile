@@ -155,6 +155,11 @@ RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \
 
 RUN /scripts/build-disk-image.sh /esp /sealed-root /config/partitions /out
 
+ARG GIT_REVISION=unknown
+RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \
+    GIT_REVISION=${GIT_REVISION} FEATURES="${FEATURES}" /scripts/write-build-manifest.sh /rootfs /esp /out/build-manifest.json \
+    && /scripts/audit-dependencies.sh /rootfs /nonexistent /out/unresolved-requirements.txt
+
 
 FROM scratch AS artifacts
 COPY --from=image /out /
