@@ -12,6 +12,7 @@
 #   MYOSC_VERSION        image version, default: today's date plus .01
 #   SOURCE_DATE_EPOCH   timestamp baked into the artifacts, default: time of the last commit
 #   FEATURES            features from config/features to include besides base, default: DEFAULT_FEATURES in config/image.conf; set it empty for base only
+#   MYOSC_REQUIRE_KEYS  set to refuse to create keys: the build fails when one is missing, as a release must be signed with the existing keys
 #   BUILD_MODE          release (default): best compression; dev: fast to build, larger artifacts
 #   EXTRA_CMDLINE       kernel arguments appended to the UKI command line, e.g. "console=ttyS0"
 
@@ -23,6 +24,8 @@ IMAGE_CONFIG=$PWD/config/image.conf
 # shellcheck source=scripts/lib/image-identity.sh
 source scripts/lib/image-identity.sh
 FEATURES_DIR=$PWD/config/features
+# shellcheck source=scripts/lib/version.sh
+source scripts/lib/version.sh
 # shellcheck source=scripts/lib/features.sh
 source scripts/lib/features.sh
 
@@ -33,6 +36,8 @@ readonly SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev
 readonly FEATURES=${FEATURES-$DEFAULT_FEATURES}
 readonly EXTRA_CMDLINE=${EXTRA_CMDLINE:-}
 readonly BUILD_MODE=${BUILD_MODE:-release}
+
+validate_version "$VERSION" || exit 1
 
 usage() {
     sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -56,7 +61,15 @@ create_pcr_key() {
     openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$KEYS_DIR/pcr.key"
 }
 
+require_existing_keys() {
+    local key
+    for key in boot.key boot.crt pcr.key data.key; do
+        [ -f "$KEYS_DIR/$key" ] || die "$KEYS_DIR/$key is missing and MYOSC_REQUIRE_KEYS forbids creating keys" || exit 1
+    done
+}
+
 create_keys() {
+    [ -z "${MYOSC_REQUIRE_KEYS:-}" ] || require_existing_keys
     mkdir -p "$KEYS_DIR"
     chmod 700 "$KEYS_DIR"
     create_boot_key
