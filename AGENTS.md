@@ -161,7 +161,7 @@ firmware -> systemd-boot -> signed UKI
 
 `config/partitions/*.conf`: ESP, root A and B (each with verity and a verity signature partition), data. The build
 set is the first four; the runtime set (all eight) ships in the root and initrd for first boot. The first four must
-keep `Type=` and `Label=` identical between the two sets or first boot would not match them (CI checks identity).
+keep `Type=` and `Label=` identical between the two sets or first boot would not match them. No test checks this yet; a drift check in `scripts/check-features.sh` would be a good addition.
 **Root partitions are labelled `root-<version>`**: sysupdate reads the installed version from the label (`root-@v`).
 Never give a shipped slot a fixed name such as `root-a`. GPT labels are limited to 36 characters, which bounds the
 version string (`validate_version` enforces it: `-rc.N` and `-beta.N` fit, `-alpha.N` does not).
@@ -285,7 +285,7 @@ These are deliberate; do not "fix" them.
 | zstd level 3 by default | accepted | Time over a few percent of size; configurable |
 | Single-disk data unlock | gap | Multi-disk pools and extra encrypted disks need a service like myosi's data-attach |
 | `FEATURES=` builds named `custom` | rule | Never matches a release, so a local experiment can never update itself |
-| Policy tools such as TLP or `powertop --auto-tune` | declined | `power-profiles-daemon` plus the base power service own it; a second tool fights them |
+| Power policy tools such as TLP or `powertop --auto-tune` | declined (carried over from myosi) | `power-profiles-daemon` owns it in the `laptop` feature; a second tool would fight it |
 
 ## Relation to myosi
 
