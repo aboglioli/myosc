@@ -170,7 +170,7 @@ into the files and `SHA256SUMS` the transfers download; edit the `Path=` of the 
 
 - Firmware starts systemd-boot directly, with no shim. The boot certificate is the PK, KEK and db key.
   `loader/keys/auto` on the ESP enrols it when the firmware is in Setup Mode: automatically in a VM, after a
-  15 second warning on hardware (`secure-boot-enroll force`).
+  15 second warning on hardware.
 - The kernel only accepts a root whose verity root hash is signed by a key in that database
   (`dm_verity.require_signatures=1`); the signature rides in the initrd inside the signed UKI.
 - `myosc data-seal` binds the disk key to the TPM through the signed policy in the UKI (PCR 11), adds a
