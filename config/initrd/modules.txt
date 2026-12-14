@@ -1,5 +1,7 @@
 # Kernel modules the initrd carries (dependencies are resolved at build time).
 # Enough to find the disk, open verity and LUKS, and mount erofs, btrfs, overlay and vfat.
+# A module missing from the kernel fails the build; a leading ? marks one that newer kernels fold into the
+# kernel itself.
 
 # block devices
 virtio_blk
@@ -31,10 +33,10 @@ loop
 # crypto used by dm-crypt and btrfs
 aesni_intel
 xts
-sha256_generic
-crc32c_generic
+?sha256_generic
+?crc32c_generic
 xxhash_generic
-blake2b_generic
+?blake2b_generic
 zstd
 
 # TPM
