@@ -3,7 +3,7 @@
 # Every knob is a generic kernel ABI and missing paths are skipped, so this
 # covers Intel/AMD/ARM and any vendor. Where power-profiles-daemon exists it
 # owns EPP and platform_profile, so we drive it instead of writing those
-# behind its back; PPD itself never reacts to the AC line.
+# behind its back; power-profiles-daemon itself never reacts to the AC line.
 
 set -euo pipefail
 
@@ -27,7 +27,7 @@ on_ac() {
 
 # Skips writes that would not change anything: a charge-threshold write emits
 # a power_supply change uevent, and on a vendor whose driver notifies the Mains
-# device that would re-trigger 60-myosc-power.rules and loop.
+# device that would re-trigger 80-myosc-power.rules and loop.
 write_if_present() {
     local value=$1 path
     shift
@@ -73,7 +73,7 @@ if on_ac; then
     apply_cpu_ceiling 100
 else
     powerprofilesctl set power-saver 2>/dev/null || apply_cpu_bias "$BATTERY_EPP" "powersave schedutil"
-    # PPD's power-saver leaves the frequency ceiling alone.
+    # The power-saver profile leaves the frequency ceiling alone.
     apply_cpu_ceiling "$BATTERY_MAX_FREQ_PCT"
 fi
 
