@@ -43,7 +43,9 @@ features:
     scripts/check-features.sh
 
 test:
-    @for test in tests/*.test.sh; do "$test"; done
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for test in tests/*.test.sh; do "$test"; done
 
 # Remove the build output and the local stage images.
 clean:

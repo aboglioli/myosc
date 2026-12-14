@@ -16,14 +16,21 @@ assert_equal() {
 }
 
 mkdir -p "$WORK"/{first,second,root}
-printf 'name={{IMAGE_NAME}}\nkeep={{OTHER}}\n' > "$WORK/first/file"
+printf 'name={{IMAGE_NAME}}\nrun={{recipe}}\n' > "$WORK/first/file"
 printf 'name=second {{IMAGE_NAME}}\n' > "$WORK/second/file"
 export IMAGE_NAME=demo
 
 apply_overlay "$WORK/first" "$WORK/root" IMAGE_NAME
-assert_equal "name=demo keep={{OTHER}}" "$(tr '\n' ' ' < "$WORK/root/file" | sed 's/ $//')" "placeholder filled, unknown left alone"
+assert_equal "name=demo run={{recipe}}" "$(tr '\n' ' ' < "$WORK/root/file" | sed 's/ $//')" "placeholder filled, runtime expression left alone"
 apply_overlay "$WORK/second" "$WORK/root" IMAGE_NAME
 assert_equal "name=second demo" "$(cat "$WORK/root/file")" "later overlay wins"
+
+mkdir -p "$WORK/unresolved"
+printf 'name={{NOT_FILLED}}\n' > "$WORK/unresolved/file"
+if (apply_overlay "$WORK/unresolved" "$WORK/root" IMAGE_NAME) 2> /dev/null; then
+    echo "FAIL unresolved placeholder: expected a failure" >&2
+    exit 1
+fi
 
 # shellcheck source=scripts/lib/build-profile.sh
 source scripts/lib/build-profile.sh

@@ -22,6 +22,9 @@ cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 IMAGE_CONFIG=$PWD/config/image.conf
 # shellcheck source=scripts/lib/image-identity.sh
 source scripts/lib/image-identity.sh
+FEATURES_DIR=$PWD/config/features
+# shellcheck source=scripts/lib/features.sh
+source scripts/lib/features.sh
 
 readonly KEYS_DIR=keys
 readonly OUTPUT_DIR=out
@@ -65,6 +68,8 @@ create_keys() {
 podman_build() {
     local target=$1
     shift
+    # shellcheck disable=SC2086
+    selected_features $FEATURES > /dev/null || exit 1
     podman build \
         --security-opt label=disable \
         --build-arg "FEDORA_RELEASE=$FEDORA_RELEASE" \

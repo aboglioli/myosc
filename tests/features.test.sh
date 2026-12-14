@@ -25,4 +25,8 @@ assert_equal "base alpha" "$(selected_features alpha base alpha | tr '\n' ' ' | 
 assert_equal "$FEATURES_DIR/base/packages.txt $FEATURES_DIR/alpha/packages.txt" "$(feature_files packages.txt alpha beta | tr '\n' ' ' | sed 's/ $//')" "only existing files are listed"
 assert_equal "one two four five" "$(list_entries "$FEATURES_DIR/base/packages.txt" "$FEATURES_DIR/alpha/packages.txt" | tr '\n' ' ' | sed 's/ $//')" "comments are dropped"
 assert_equal "" "$(selected_features missing 2>/dev/null || true)" "an unknown feature fails"
+if (feature_files packages.txt missing) > /dev/null 2>&1; then
+    echo "FAIL unknown feature: feature_files must fail" >&2
+    exit 1
+fi
 echo "features: ok"

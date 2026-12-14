@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks the configuration without building: every feature holds only files the build understands,
 # its package lists and kernel-module recipe are well formed, the default features exist, and every
-# {{PLACEHOLDER}} in an overlay is one the build fills in.
+# {{PLACEHOLDER}} in an overlay is one the build fills in, and no two features ship different contents for
+# the same path.
 #
 # Usage: check-features.sh [config-dir]   (default: config)
 
@@ -60,6 +61,22 @@ check_placeholders() {
     done < <(grep -rhoI '{{[A-Z_]*}}' "$FEATURES_DIR/$feature/rootfs" | tr -d '{}' | sort -u)
 }
 
+check_overlay_collisions() {
+    local feature other path relative
+    for feature in $(find "$FEATURES_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort); do
+        [ -d "$FEATURES_DIR/$feature/rootfs" ] || continue
+        while IFS= read -r path; do
+            relative=${path#"$FEATURES_DIR/$feature/rootfs/"}
+            for other in $(find "$FEATURES_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort); do
+                [[ $other > $feature ]] || continue
+                [ -f "$FEATURES_DIR/$other/rootfs/$relative" ] || continue
+                cmp --quiet "$path" "$FEATURES_DIR/$other/rootfs/$relative" \
+                    || fail "$feature and $other ship different versions of /$relative"
+            done
+        done < <(find "$FEATURES_DIR/$feature/rootfs" -type f)
+    done
+}
+
 check_default_features() {
     local feature
     for feature in $DEFAULT_FEATURES; do
@@ -76,6 +93,7 @@ main() {
         check_kernel_module "$feature"
         check_placeholders "$feature"
     done
+    check_overlay_collisions
     check_default_features
     [ "$failures" -eq 0 ] || return 1
     read -ra defaults <<< "$DEFAULT_FEATURES"

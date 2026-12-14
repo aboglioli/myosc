@@ -32,7 +32,8 @@ COPY scripts/lib/ /scripts/lib/
 FROM toolbox AS feature-definitions
 COPY config/features /config/features
 RUN cd /config/features \
-    && find . \( -name 'packages.*' -o -name kernel-module.sh \) -print0 \
+    && { find . -mindepth 1 -maxdepth 1 -type d -print0; \
+         find . \( -name 'packages.*' -o -name kernel-module.sh \) -print0; } \
         | cpio --null --pass-through --make-directories /definitions
 
 
