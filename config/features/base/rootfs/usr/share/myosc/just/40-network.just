@@ -5,7 +5,7 @@ network:
 
 [group('network')]
 wifi *args:
-    nmcli device wifi {{args}}
+    nmcli device wifi "$@"
 
 [group('network')]
 firewall:
@@ -14,12 +14,12 @@ firewall:
 
 [group('network')]
 bridge-create *args: _root
-    /usr/libexec/myosc/bridge-setup create {{args}}
+    /usr/libexec/myosc/bridge-setup create "$@"
 
 [group('network')]
 bridge-status *args:
-    /usr/libexec/myosc/bridge-setup status {{args}}
+    /usr/libexec/myosc/bridge-setup status "$@"
 
 [group('network')]
 bridge-delete *args: _root
-    /usr/libexec/myosc/bridge-setup delete {{args}}
+    /usr/libexec/myosc/bridge-setup delete "$@"

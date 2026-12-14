@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Tests user-guard with stubbed account tools: no real account is read or changed.
+
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+GUARD=$PWD/config/features/base/rootfs/usr/libexec/myosc/user-guard
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+mkdir "$WORK/bin"
+
+stub() {
+    printf '#!/usr/bin/env bash\n%s\n' "$2" > "$WORK/bin/$1"
+    chmod +x "$WORK/bin/$1"
+}
+
+# shellcheck disable=SC2016
+stub getent 'case $1 in
+    group) echo "wheel:x:10:${WHEEL:-}" ;;
+    passwd) shell=/bin/bash; [ "$2" != "${NOLOGIN:-}" ] || shell=/usr/sbin/nologin; echo "$2:x:1000:1000::/home/$2:$shell" ;;
+esac'
+# shellcheck disable=SC2016
+stub passwd 'user=${@: -1}; var=LOCKED_$user; if [ -n "${!var:-}" ]; then echo "$user L"; else echo "$user P"; fi'
+stub chage 'echo "Account expires		: never"'
+
+run() { PATH="$WORK/bin:$PATH" "$GUARD" "$@" 2> "$WORK/err"; }
+expect_ok() { run "$@" || { echo "FAIL: $* was refused: $(cat "$WORK/err")" >&2; exit 1; }; }
+expect_refused() { ! run "$@" || { echo "FAIL: $* was accepted" >&2; exit 1; }; }
+
+expect_ok name-valid alice
+expect_refused name-valid 'a;rm -rf /'
+expect_refused name-valid 'Alice'
+expect_refused name-valid ''
+
+export WHEEL=alice,bob
+SUDO_USER=alice expect_refused can-forget alice
+SUDO_USER=alice expect_ok can-forget bob
+SUDO_USER=carol expect_ok can-forget bob
+expect_refused can-forget root
+
+WHEEL=alice SUDO_USER=carol expect_refused can-forget alice
+WHEEL=alice,bob LOCKED_bob=1 SUDO_USER=carol expect_refused can-forget alice
+WHEEL=alice,bob NOLOGIN=bob SUDO_USER=carol expect_refused can-forget alice
+
+expect_ok can-lock-root
+WHEEL=alice LOCKED_alice=1 expect_refused can-lock-root
+WHEEL=alice NOLOGIN=alice expect_refused can-lock-root
+WHEEL='' expect_refused can-lock-root
+echo "user-guard: ok"

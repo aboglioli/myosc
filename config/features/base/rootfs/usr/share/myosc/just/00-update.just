@@ -11,7 +11,7 @@ update *args: _root
     /usr/libexec/myosc/esp-check
     newer=false
     {{sysupdate}} check-new > /dev/null && newer=true
-    {{sysupdate}} {{args}} update
+    {{sysupdate}} "$@" update
     if [ "$newer" = true ]; then
         bootctl set-default "" || true
         echo "Reboot to run the new version. Check it with 'myosc status'."
@@ -33,7 +33,7 @@ status:
 
 [group('update')]
 rollback mode="once": _root
-    @/usr/libexec/myosc/rollback {{mode}}
+    @/usr/libexec/myosc/rollback "$1"
 
 [group('update')]
 boot-sync: _root

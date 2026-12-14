@@ -11,7 +11,7 @@ JUSTFILE=
 
 generate_justfile() {
     local dir module
-    printf 'default:\n    @myosc --list\n\n'
+    printf 'set positional-arguments\n\ndefault:\n    @myosc --list\n\n'
     for dir in "${MODULE_DIRS[@]}"; do
         [ -d "$dir" ] || continue
         for module in "$dir"/*.just; do
