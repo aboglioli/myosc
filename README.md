@@ -155,11 +155,13 @@ and `/etc/myosc/just` is imported, so a feature adds recipes by shipping a file.
 | Group | Recipes |
 |---|---|
 | update | `update`, `check-update`, `versions`, `status`, `rollback`, `boot-sync`, `vacuum` |
-| users | `user-create`, `user-forget` |
+| users | `user-create`, `user-forget`, `root-lock` |
 | security | `secure-boot`, `verity`, `security-check`, `data-seal`, `enroll-keys` |
 | etc | `etc-list`, `etc-diff`, `etc-reset` |
 | hardware | `power`, `firmware-update`, `hardware` |
 | network | `network`, `wifi`, `firewall`, `bridge-create`, `bridge-status`, `bridge-delete` |
+
+`user-create` adds the user to `wheel` and to the hardware and virtualization groups that exist on the host. `root-lock` locks the root password, and refuses to run until a `wheel` user has a password. `firmware-update` updates device firmware only: UEFI capsule (BIOS) updates are disabled in `fwupd`, because no `fwupd` ESP integration is set up.
 
 `myosc update` is an A/B update through `systemd-sysupdate` (`usr/lib/sysupdate.d`): the new root, verity tree and
 signature go to the idle slot and the signed UKI is written last, with three boot tries. `myosc boot-sync` copies the image's signed systemd-boot to the ESP after an update that changes it. systemd-boot falls
