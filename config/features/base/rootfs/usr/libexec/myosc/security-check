@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Checks the security state of the running system. Each check reports ok or FAIL; a check that cannot be
+# carried out (a missing tool, an unreadable device) fails instead of passing.
+#
+# Usage: security-check    (as root)
+
+set -uo pipefail
+
+readonly BOOTSTRAP_KEY=/usr/share/myosc/keys/data.key
+readonly SECURE_BOOT_VARIABLE=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
+status=0
+
+ok() { printf 'ok    %s\n' "$*"; }
+bad() { printf 'FAIL  %s\n' "$*" >&2; status=1; }
+
+check_secure_boot() {
+    local value
+    value=$(tail -c1 "$SECURE_BOOT_VARIABLE" 2> /dev/null | od -An -tu1 | tr -d ' ')
+    case $value in
+        1) ok "secure boot enabled" ;;
+        0) bad "secure boot is off" ;;
+        *) bad "cannot read the secure boot state" ;;
+    esac
+}
+
+check_verity() {
+    if [ "$(cat /sys/module/dm_verity/parameters/require_signatures 2> /dev/null)" = Y ]; then
+        ok "verity signatures required"
+    else
+        bad "verity signatures not required"
+    fi
+    local mapping
+    mapping=$(veritysetup status root 2> /dev/null)
+    if grep --quiet 'type: *VERITY' <<< "$mapping"; then
+        ok "the root is a dm-verity device"
+    else
+        bad "the root is not a dm-verity device"
+    fi
+}
+
+check_selinux() {
+    if [ "$(getenforce 2> /dev/null)" = Enforcing ]; then ok "selinux enforcing"; else bad "selinux not enforcing"; fi
+}
+
+check_lockdown() {
+    if grep --quiet '\[\(integrity\|confidentiality\)\]' /sys/kernel/security/lockdown 2> /dev/null; then
+        ok "kernel lockdown active"
+    else
+        bad "kernel lockdown is not active"
+    fi
+}
+
+check_bootstrap_key() {
+    local device answer
+    device=$("$(dirname "$0")/data-device" 2> /dev/null) || { bad "cannot find the data volume's device"; return; }
+    if answer=$(cryptsetup open --test-passphrase --key-file "$BOOTSTRAP_KEY" "$device" 2>&1); then
+        bad "the bootstrap key still unlocks $device: run 'myosc data-seal'"
+    elif grep --quiet 'No key available' <<< "$answer"; then
+        ok "the bootstrap key no longer unlocks the data volume"
+    else
+        bad "cannot test the bootstrap key on $device: $answer"
+    fi
+}
+
+check_root_account() {
+    case "$(passwd -S root 2> /dev/null | cut -d' ' -f2)" in
+        L | LK) ok "root is locked" ;;
+        NP) bad "root has an empty password" ;;
+        P) bad "root has a password: lock it with 'myosc root-lock'" ;;
+        *) bad "cannot read the state of the root account" ;;
+    esac
+}
+
+check_esp_key() {
+    if [ -e /efi/keys/data.key ]; then
+        bad "the bootstrap key is on the unencrypted ESP: rm -f /efi/keys/data.key"
+    else
+        ok "no bootstrap key on the ESP"
+    fi
+}
+
+check_authselect() {
+    if authselect check > /dev/null 2>&1; then ok "authselect configuration valid"; else bad "authselect check failed"; fi
+}
+
+check_failed_units() {
+    local failed
+    if ! failed=$(systemctl --failed --no-legend --plain 2> /dev/null | cut -d' ' -f1 | tr '\n' ' '); then
+        bad "cannot list failed units"
+    elif [ -z "$failed" ]; then
+        ok "no failed units"
+    else
+        bad "failed units: $failed"
+    fi
+}
+
+check_btrfs_errors() {
+    local stats
+    if ! stats=$(btrfs device stats /var 2>&1); then
+        bad "cannot read btrfs device statistics: $stats"
+    elif awk '$NF != 0 { found = 1 } END { exit !found }' <<< "$stats"; then
+        bad "btrfs device errors: $(awk '$NF != 0' <<< "$stats" | tr '\n' ' ')"
+    else
+        ok "btrfs device stats are clean"
+    fi
+}
+
+main() {
+    [ "$(id -u)" -eq 0 ] || { echo "myosc: run this with sudo" >&2; exit 1; }
+    check_secure_boot
+    check_verity
+    check_selinux
+    check_lockdown
+    check_bootstrap_key
+    check_root_account
+    check_esp_key
+    check_authselect
+    check_failed_units
+    check_btrfs_errors
+    exit "$status"
+}
+
+main

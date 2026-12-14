@@ -7,8 +7,13 @@ source "$(dirname "${BASH_SOURCE[0]}")/console.sh"
 IMAGE_CONFIG=${IMAGE_CONFIG:-/config/image.conf}
 # shellcheck source=/dev/null
 source "$IMAGE_CONFIG"
+# The variant is the role the image is built for; it is part of every artifact name, so a host only ever
+# finds the updates of its own role. A local build with an arbitrary feature list is the variant "custom",
+# which no release carries.
+VARIANT=${VARIANT:-$DEFAULT_VARIANT}
+[[ $VARIANT =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "Invalid variant '$VARIANT': lowercase words joined by hyphens"
 # shellcheck disable=SC2034
-readonly IMAGE_NAME IMAGE_ARCH FEDORA_RELEASE RELEASE_URL DEFAULT_FEATURES
+readonly IMAGE_NAME IMAGE_ARCH FEDORA_RELEASE RELEASE_URL DEFAULT_VARIANT VARIANT
 
 # Fields per architecture: EFI file suffix, boot-menu file name, qemu system, firmware variables file.
 architecture_field() {
@@ -24,9 +29,16 @@ architecture_field() {
     esac
 }
 
-# artifact_name <version> <suffix>: myosc_2026.12.13.01_x86-64.raw
+# artifact_name <version> <suffix>: myosc-laptop_2026.12.13.01_x86-64.raw
 artifact_name() {
-    echo "${IMAGE_NAME}_$1_${IMAGE_ARCH}$2"
+    echo "${IMAGE_NAME}-${VARIANT}_$1_${IMAGE_ARCH}$2"
+}
+
+# variant_features <variants-dir> <variant>: the feature list of a variant, read from its FEATURES="..." line.
+variant_features() {
+    local file=$1/$2.conf
+    [ -f "$file" ] || die "Unknown variant '$2' (see $1)" || return 1
+    sed -n 's/^FEATURES="\(.*\)"$/\1/p' "$file"
 }
 
 boot_loader_file() {

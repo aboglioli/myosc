@@ -11,6 +11,12 @@ apply_overlay() {
     rendered=$(mktemp -d)
     cp -a "$overlay/." "$rendered/"
     render_placeholders "$rendered" "$@"
+    if grep -rIE --quiet '\{\{[A-Z][A-Z_]*\}\}' "$rendered"; then
+        grep -rIEn '\{\{[A-Z][A-Z_]*\}\}' "$rendered" >&2
+        rm -rf "$rendered"
+        echo "unresolved placeholder in $overlay" >&2
+        return 1
+    fi
     cp -a "$rendered/." "$root/"
     rm -rf "$rendered"
 }

@@ -2,20 +2,28 @@
 # signed UKI that points at them is written last. systemd-boot counts boot attempts on the new UKI and
 # falls back to the previous one if the new system never reports a healthy boot.
 
-sysupdate := "/usr/lib/systemd/systemd-sysupdate"
+sysupdate := "/usr/libexec/myosc/sysupdate"
 
 [group('update')]
 update *args: _root
-    {{sysupdate}} --verify=no {{args}} update
-    @echo "Reboot to run the new version. Check it with 'myosc status'."
+    #!/usr/bin/env bash
+    set -euo pipefail
+    /usr/libexec/myosc/esp-check
+    newer=false
+    {{sysupdate}} check-new > /dev/null && newer=true
+    {{sysupdate}} "$@" update
+    if [ "$newer" = true ]; then
+        bootctl set-default "" || true
+        echo "Reboot to run the new version. Check it with 'myosc status'."
+    fi
 
 [group('update')]
 check-update:
-    {{sysupdate}} --verify=no check-new
+    {{sysupdate}} check-new
 
 [group('update')]
 versions:
-    {{sysupdate}} --verify=no list
+    {{sysupdate}} list
 
 [group('update')]
 status:
@@ -24,34 +32,16 @@ status:
     @bootctl status --no-pager 2>/dev/null | sed -n '/Boot Loader Entries/,$p' | head -30
 
 [group('update')]
-rollback: _root
-    #!/usr/bin/env bash
-    set -euo pipefail
-    previous=$(ls -1 /efi/EFI/Linux/myosc_*.efi | grep -v "$(. /usr/lib/os-release && echo "$IMAGE_VERSION")" | tail -1)
-    [ -n "$previous" ] || { echo "no previous version on the ESP" >&2; exit 1; }
-    bootctl set-default "$(basename "$previous")"
-    echo "Next boot runs $(basename "$previous")."
+rollback mode="once": _root
+    @/usr/libexec/myosc/rollback "$1"
 
 [group('update')]
 boot-sync: _root
-    #!/usr/bin/env bash
-    set -euo pipefail
-    case "$(uname -m)" in
-        x86_64) loader=systemd-bootx64.efi removable=BOOTX64.EFI ;;
-        aarch64) loader=systemd-bootaa64.efi removable=BOOTAA64.EFI ;;
-        *) echo "unsupported architecture $(uname -m)" >&2; exit 1 ;;
-    esac
-    signed=/usr/lib/myosc/boot/$loader
-    for target in "/efi/EFI/systemd/$loader" "/efi/EFI/BOOT/$removable"; do
-        cmp -s "$signed" "$target" && continue
-        install -D -m 0644 "$signed" "$target.new"
-        mv "$target.new" "$target"
-        echo "updated $target"
-    done
+    @/usr/libexec/myosc/boot-sync
 
 [group('update')]
 vacuum: _root
-    {{sysupdate}} --verify=no vacuum
+    {{sysupdate}} vacuum
 
 [private]
 _root:

@@ -2,7 +2,7 @@
 Description=/sysroot/.etc (btrfs subvolume holding the /etc overlay layers)
 DefaultDependencies=no
 IgnoreOnIsolate=yes
-OnFailure=emergency.target
+OnFailure=myosc-boot-failed.service emergency.target
 After=myosc-unlock-data.service
 Wants=myosc-unlock-data.service
 Before=myosc-etc-prepare.service initrd.target initrd-switch-root.target

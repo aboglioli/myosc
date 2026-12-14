@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Turns a freshly installed root into the myosc root: version stamp, service presets, mount points.
+# Turns a freshly installed root into the myosc root: version stamp, service presets, SELinux policy
+# additions, mount points.
 # Run after the configuration overlay has been copied over the root.
 #
 # Usage: configure-rootfs.sh <root>
@@ -21,6 +22,7 @@ stamp_image_version() {
     mkdir -p "$root/usr/share/myosc"
     cat > "$root/usr/share/myosc/version" <<VERSION_FILE
 IMAGE_NAME=$IMAGE_NAME
+IMAGE_VARIANT=$VARIANT
 IMAGE_VERSION=$VERSION
 FEDORA_RELEASE=$FEDORA_RELEASE
 KERNEL_VERSION=$(installed_kernel_version "$root")
@@ -62,6 +64,14 @@ rebuild_module_index() {
     test -s "$root/usr/lib/modules/$kver/vmlinuz"
 }
 
+install_selinux_additions() {
+    local root=$1 module
+    for module in "$root"/usr/share/myosc/selinux/*.cil; do
+        [ -e "$module" ] || continue
+        chroot "$root" semodule --noreload --install "${module#"$root"}"
+    done
+}
+
 label_factory_etc_like_etc() {
     local root=$1
     echo "/usr/share/factory/etc /etc" >> "$root/etc/selinux/targeted/contexts/files/file_contexts.subs"
@@ -82,6 +92,7 @@ main() {
     apply_service_presets "$root"
     compile_glib_schemas "$root"
     rebuild_module_index "$root"
+    install_selinux_additions "$root"
     label_factory_etc_like_etc "$root"
     create_mount_points "$root"
 }

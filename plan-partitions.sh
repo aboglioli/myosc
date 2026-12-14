@@ -19,7 +19,7 @@ readonly WORKDIR
 trap 'rm -rf "$WORKDIR"' EXIT
 
 newest_image() {
-    find out -name "${IMAGE_NAME}_*.raw" -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2
+    find out -name "${IMAGE_NAME}-*_*.raw" -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2
 }
 
 definitions_with_local_key() {

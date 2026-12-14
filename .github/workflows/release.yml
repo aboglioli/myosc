@@ -1,9 +1,11 @@
 name: release
 
-# Pushing a calver tag (YYYY.MM.DD.NN, or YYYY.MM.DD.NN-rc.N for a prerelease) builds the image, signs it
-# with the keys in the repository secrets and publishes it as a GitHub Release. Installed systems update
-# from releases/latest/download/, which excludes prereleases and drafts. Running the workflow by hand
-# builds with throwaway keys and uploads nothing.
+# Pushing a calver tag (YYYY.MM.DD.NN, or YYYY.MM.DD.NN-rc.N for a prerelease) builds every variant in
+# config/variants, signs the update manifest and publishes everything as one GitHub Release. Installed
+# systems update from releases/latest/download/, which excludes prereleases and drafts. The release stays
+# a draft until every variant is uploaded and the manifest is signed.
+#
+# Running the workflow by hand builds one variant with throwaway keys and uploads nothing.
 
 on:
   push:
@@ -11,6 +13,11 @@ on:
       - '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9][0-9]'
       - '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9][0-9]-*'
   workflow_dispatch:
+    inputs:
+      variant:
+        description: Variant to build
+        default: server
+        type: string
 
 concurrency:
   group: release-${{ github.ref }}
@@ -19,19 +26,20 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  IS_RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  EROFS_ZSTD_LEVEL: ${{ vars.EROFS_ZSTD_LEVEL }}
+  INITRD_ZSTD_LEVEL: ${{ vars.INITRD_ZSTD_LEVEL }}
+  RELEASE_ZSTD_LEVEL: ${{ vars.RELEASE_ZSTD_LEVEL }}
+
 jobs:
-  build:
+  plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    permissions:
-      contents: write
-    env:
-      IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/') }}
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      EROFS_ZSTD_LEVEL: ${{ vars.EROFS_ZSTD_LEVEL }}
-      INITRD_ZSTD_LEVEL: ${{ vars.INITRD_ZSTD_LEVEL }}
-      RELEASE_ZSTD_LEVEL: ${{ vars.RELEASE_ZSTD_LEVEL }}
+    outputs:
+      variants: ${{ steps.variants.outputs.variants }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Check out
         run: |
@@ -40,20 +48,60 @@ jobs:
           git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)" \
             fetch --depth=1 origin "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
-
       - name: Install just
-        uses: extractions/setup-just@v3
-
+        uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
       - name: Check
         run: just check
-
       - name: Resolve the version
+        id: version
         run: |
           if [ "$IS_RELEASE" = true ]; then
-            echo "MYOSC_VERSION=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+            ( source scripts/lib/version.sh && validate_version "$GITHUB_REF_NAME" )
+            echo "version=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
           else
-            echo "MYOSC_VERSION=$(date -u +%Y.%m.%d).00" >> "$GITHUB_ENV"
+            echo "version=$(date -u +%Y.%m.%d).00" >> "$GITHUB_OUTPUT"
           fi
+      - name: Select the variants
+        id: variants
+        env:
+          REQUESTED: ${{ inputs.variant }}
+        run: |
+          if [ "$IS_RELEASE" = true ]; then
+            variants=$(for file in config/variants/*.conf; do basename "$file" .conf; done | jq --raw-input --slurp --compact-output 'split("\n") | map(select(. != ""))')
+          else
+            test -f "config/variants/$REQUESTED.conf"
+            variants=$(jq --null-input --compact-output --arg variant "$REQUESTED" '[$variant]')
+          fi
+          echo "variants=$variants" >> "$GITHUB_OUTPUT"
+      - name: Create the draft release
+        if: env.IS_RELEASE == 'true'
+        run: |
+          prerelease=false
+          if ( source scripts/lib/version.sh && is_prerelease_version "$GITHUB_REF_NAME" ); then prerelease=true; fi
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "" --draft --prerelease="$prerelease"
+
+  build:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.plan.outputs.variants) }}
+    env:
+      MYOSC_VERSION: ${{ needs.plan.outputs.version }}
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - name: Check out
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)" \
+            fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
 
       - name: Restore the signing keys
         if: env.IS_RELEASE == 'true'
@@ -69,12 +117,15 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache
           sudo mkdir -p /mnt/containers /etc/containers
           printf '[storage]\ndriver = "overlay"\nrunroot = "/run/containers/storage"\ngraphroot = "/mnt/containers"\n' | sudo tee /etc/containers/storage.conf > /dev/null
+          sudo podman info --format '{{.Store.GraphRoot}}'
+          df -h /mnt
 
       - name: Build
         run: |
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
-          sudo --preserve-env=MYOSC_VERSION,SOURCE_DATE_EPOCH,EROFS_ZSTD_LEVEL,INITRD_ZSTD_LEVEL ./build.sh image
+          if [ "$IS_RELEASE" = true ]; then export MYOSC_REQUIRE_KEYS=1; fi
+          sudo --preserve-env=MYOSC_VERSION,VARIANT,SOURCE_DATE_EPOCH,MYOSC_REQUIRE_KEYS,EROFS_ZSTD_LEVEL,INITRD_ZSTD_LEVEL ./build.sh image
 
       - name: Stage the release files
         run: |
@@ -82,15 +133,60 @@ jobs:
           scripts/stage-release.sh out release "$MYOSC_VERSION"
           ls -lh release
 
-      - name: Publish the release
+      - name: Upload the variant to the draft release
         if: env.IS_RELEASE == 'true'
         run: |
-          prerelease=false
-          case $GITHUB_REF_NAME in *-*) prerelease=true ;; esac
-          gh release create "$GITHUB_REF_NAME" release/* --title "$GITHUB_REF_NAME" --notes "" \
-            --draft --prerelease="$prerelease"
-          latest=false
-          newest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName' \
-            | { cat; echo "$GITHUB_REF_NAME"; } | sort -V | tail -n 1)
-          if [ "$prerelease" = false ] && [ "$newest" = "$GITHUB_REF_NAME" ]; then latest=true; fi
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest="$latest"
+          set -euo pipefail
+          mv release/SHA256SUMS "release/SHA256SUMS.$VARIANT"
+          gh release upload "$GITHUB_REF_NAME" release/* --clobber
+          remote=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[] | "\(.name) \(.size)"' | sort)
+          for file in release/*; do
+            line="$(basename "$file") $(stat -c %s "$file")"
+            grep --quiet --fixed-strings --line-regexp "$line" <<< "$remote" || { echo "Upload of $line is incomplete" >&2; exit 1; }
+          done
+
+  publish:
+    needs: [plan, build]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)" \
+            fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+
+      - name: Merge and sign the manifest
+        env:
+          MANIFEST_KEY: ${{ secrets.MYOSC_MANIFEST_KEY }}
+          VARIANTS: ${{ needs.plan.outputs.variants }}
+        run: |
+          set -euo pipefail
+          mkdir manifest
+          for variant in $(jq --raw-output '.[]' <<< "$VARIANTS"); do
+            gh release download "$GITHUB_REF_NAME" --pattern "SHA256SUMS.$variant" --dir manifest
+          done
+          cat manifest/SHA256SUMS.* | sort --unique --key=2,2 > manifest/SHA256SUMS
+          scripts/sign-manifest.sh manifest/SHA256SUMS
+
+      - name: Check that every file in the manifest is in the release
+        run: |
+          set -euo pipefail
+          listed=$(cut --delimiter=' ' --fields=3 manifest/SHA256SUMS | sed 's/^\*//' | sort)
+          uploaded=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep --invert-match '^SHA256SUMS' | sort)
+          [ "$listed" = "$uploaded" ] || { echo "The manifest and the uploaded files differ" >&2; diff <(echo "$listed") <(echo "$uploaded") >&2 || true; exit 1; }
+
+      - name: Publish
+        run: |
+          set -euo pipefail
+          gh release upload "$GITHUB_REF_NAME" manifest/SHA256SUMS manifest/SHA256SUMS.gpg --clobber
+          for partial in $(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep '^SHA256SUMS\.[a-z]'); do
+            [ "$partial" = SHA256SUMS.gpg ] || gh release delete-asset "$GITHUB_REF_NAME" "$partial" --yes
+          done
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest=false
+          newest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName' | sort -V | tail -n 1)
+          if [ -n "$newest" ]; then gh release edit "$newest" --latest; fi

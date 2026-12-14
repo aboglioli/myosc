@@ -1,5 +1,5 @@
 Features. One directory per capability; `base` is always part of the image, the others are chosen with
-`FEATURES` (default: `DEFAULT_FEATURES` in `config/image.conf`).
+`FEATURES` (default: the features of the variant, `config/variants/<name>.conf`).
 
     packages.txt       packages to install
     packages.remove    packages removed again after the install, with the dependencies only they needed

@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Queues paths of /etc to go back to the image's version at the next boot. The overlay's upper layer is not
+# edited while the overlay is mounted; the initrd removes the queued paths before mounting it again.
+#
+# Usage: etc-reset <path-below-/etc>...        queue
+#        etc-reset --list                      show what is queued
+#        etc-reset --cancel                    drop the queue
+# Environment: LAYERS (default /.etc)
+
+set -euo pipefail
+
+readonly LAYERS=${LAYERS:-/.etc}
+readonly UPPER=$LAYERS/etc
+readonly QUEUE=$LAYERS/reset.queue
+
+die() {
+    echo "myosc: $*" >&2
+    exit 1
+}
+
+normalize() {
+    local relative=${1#/etc/}
+    relative=${relative#/}
+    [ -n "$relative" ] || die "give a path below /etc"
+    case "/$relative/" in
+        *//* | */../* | */./*) die "refusing '$1': give a path below /etc, without . or .." ;;
+    esac
+    echo "$relative"
+}
+
+queue_path() {
+    local relative
+    relative=$(normalize "$1")
+    if [ ! -e "$UPPER/$relative" ] && [ ! -L "$UPPER/$relative" ]; then
+        echo "$relative is not changed on this host."
+        return
+    fi
+    if [ -f "$QUEUE" ] && grep --quiet --line-regexp --fixed-strings "$relative" "$QUEUE"; then
+        echo "/etc/$relative is already queued."
+        return
+    fi
+    echo "$relative" >> "$QUEUE"
+    echo "/etc/$relative will go back to the image's version at the next boot."
+}
+
+main() {
+    local path
+    case ${1:-} in
+        --list) [ ! -f "$QUEUE" ] || cat "$QUEUE" ;;
+        --cancel) rm -f "$QUEUE"; echo "Queue cleared." ;;
+        '') die "usage: etc-reset <path>... | --list | --cancel" ;;
+        *)
+            for path in "$@"; do
+                queue_path "$path"
+            done
+            echo "Reboot to apply; nothing changes until then."
+            ;;
+    esac
+}
+
+main "$@"

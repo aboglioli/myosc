@@ -1,11 +1,10 @@
 [Transfer]
 ProtectVersion=%A
-Verify=no
 
 [Source]
 Type=url-file
 Path={{RELEASE_URL}}
-MatchPattern={{IMAGE_NAME}}_@v_%a_@u.root.raw.zst
+MatchPattern={{IMAGE_NAME}}-{{VARIANT}}_@v_%a_@u.root.raw.zst
 
 [Target]
 Type=partition

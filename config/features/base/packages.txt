@@ -4,6 +4,7 @@
 systemd
 systemd-udev
 systemd-resolved
+gnupg2
 systemd-container
 systemd-pam
 systemd-boot-unsigned

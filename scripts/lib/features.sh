@@ -25,11 +25,12 @@ selected_features() {
 
 # feature_files <name> <feature>...: the paths of <name> that the selected features provide.
 feature_files() {
-    local name=$1 feature path
+    local name=$1 feature path selected
     shift
+    selected=$(selected_features "$@") || return 1
     while read -r feature; do
         path=$FEATURES_DIR/$feature/$name
         [ -e "$path" ] && echo "$path"
-    done < <(selected_features "$@")
+    done <<< "$selected"
     return 0
 }

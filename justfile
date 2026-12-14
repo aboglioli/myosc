@@ -21,9 +21,9 @@ keys:
 vm *args:
     ./vm.sh {{args}}
 
-# Write the newest image to a USB stick or disk (erases it).
-install device:
-    ./install-to-disk.sh {{device}}
+# Write an image to a USB stick or disk (erases it); default image: the newest build.
+install device *image:
+    ./install-to-disk.sh {{device}} {{image}}
 
 # Show how first boot partitions a disk of the given size.
 plan size:
@@ -37,13 +37,15 @@ release version:
 check: lint features test
 
 lint:
-    shellcheck -S style *.sh scripts/*.sh scripts/lib/*.sh tests/*.sh config/features/*/rootfs/usr/libexec/*/* config/features/*/rootfs/usr/bin/*
+    shellcheck -S style *.sh scripts/*.sh scripts/lib/*.sh tests/*.sh config/features/*/rootfs/usr/libexec/*/* config/initrd/rootfs/usr/libexec/*/* config/features/*/rootfs/usr/bin/* config/features/*/rootfs/usr/lib/systemd/system-generators/*
 
 features:
     scripts/check-features.sh
 
 test:
-    @for test in tests/*.test.sh; do "$test"; done
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for test in tests/*.test.sh; do "$test"; done
 
 # Remove the build output and the local stage images.
 clean:

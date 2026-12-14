@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Runs systemd-sysupdate with signature verification of the update manifest on. The images carry the
+# public key of the release signer; without it (a development build) updates are refused, unless
+# MYOSC_INSECURE_UPDATE=1 is set to accept an unsigned feed knowingly.
+#
+# A signed manifest proves who published the files. It does not prove that the files are the newest:
+# sysupdate never installs a version older than the one it already holds, but a withheld manifest only
+# keeps a host on its current version.
+
+set -euo pipefail
+
+readonly KEYRINGS=(/usr/lib/systemd/import-pubring.pgp /etc/systemd/import-pubring.pgp)
+verify=
+
+for keyring in "${KEYRINGS[@]}"; do
+    [ -s "$keyring" ] && verify=yes
+done
+if [ -z "$verify" ]; then
+    if [ "${MYOSC_INSECURE_UPDATE:-}" = 1 ]; then
+        echo "myosc: this image has no manifest key; the update feed is NOT verified" >&2
+        verify=no
+    else
+        echo "myosc: this image has no manifest key, so it cannot verify updates (set MYOSC_INSECURE_UPDATE=1 to accept an unsigned feed)" >&2
+        exit 1
+    fi
+fi
+
+exec /usr/lib/systemd/systemd-sysupdate "--verify=$verify" "$@"

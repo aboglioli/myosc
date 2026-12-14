@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Fails unless /efi is the EFI system partition this system was booted from. With two installed disks
+# attached, or a disk cloned from another, a partition label cannot tell the ESPs apart, and an update
+# written to the wrong one is reported as a success while the machine keeps booting the old image.
+# The boot loader reports the PARTUUID of the partition it was loaded from; /efi must be that one.
+
+set -euo pipefail
+
+readonly LOADER_PARTITION_VARIABLE=${LOADER_PARTITION_VARIABLE:-/sys/firmware/efi/efivars/LoaderDevicePartUUID-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f}
+
+die() {
+    echo "myosc: $*" >&2
+    exit 1
+}
+
+main() {
+    local booted mounted source
+    mountpoint --quiet /efi || die "/efi is not mounted"
+    [ -r "$LOADER_PARTITION_VARIABLE" ] || die "the boot loader did not report which partition it was loaded from; not touching /efi"
+    booted=$(tail -c +5 "$LOADER_PARTITION_VARIABLE" | tr -d '\0' | tr 'A-F' 'a-f')
+    [ -n "$booted" ] || die "the boot loader reported an empty partition identifier"
+    source=$(findmnt --noheadings --output SOURCE /efi)
+    mounted=$(lsblk --noheadings --output PARTUUID "$source" | tr -d ' ' | tr 'A-F' 'a-f')
+    [ "$booted" = "$mounted" ] || die "/efi ($source, $mounted) is not the partition this system booted from ($booted)"
+}
+
+main

@@ -88,6 +88,32 @@ do_status() {
     fi
 }
 
+# copy_ip_settings <from-connection> <to-connection>: carries the static addressing of the profile the bridge
+# replaces, so a host with a fixed address keeps it, with its gateway, routes and DNS.
+copy_ip_settings() {
+    local from=$1 to=$2 field value
+    [ -n "$from" ] || return 0
+    for field in ipv4.method ipv4.addresses ipv4.gateway ipv4.dns ipv4.dns-search ipv4.routes ipv4.route-metric ipv6.method ipv6.addresses ipv6.gateway ipv6.dns; do
+        value=$(nmcli --get-values "$field" connection show "$from" 2> /dev/null | paste -sd, -) || continue
+        if [ -z "$value" ] || [ "$value" = "--" ]; then continue; fi
+        nmcli connection modify "$to" "$field" "$value"
+    done
+}
+
+# uplink_works <bridge> <gateway>: the bridge owns the default route and the gateway answers, within the timeout.
+uplink_works() {
+    local bridge=$1 gateway=$2 waited=0
+    while [ "$waited" -lt "${UPLINK_TIMEOUT:-40}" ]; do
+        if [ "$(ip -4 route show default dev "$bridge" | wc -l)" -gt 0 ] \
+            && { [ -z "$gateway" ] || ping -c1 -W2 "$gateway" > /dev/null 2>&1; }; then
+            return 0
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+    return 1
+}
+
 do_create() {
     if ip link show "$BRIDGE" >/dev/null 2>&1; then
         # Report it instead of just accepting it: an existing bridge with no
@@ -112,9 +138,10 @@ do_create() {
     fi
 
     # Inherit the slave's MAC so the host keeps its DHCP reservation.
-    local mac old
+    local mac old gateway
     mac=$(cat "/sys/class/net/$IFACE/address")
     old=$(active_connection "$IFACE")
+    gateway=$(ip -4 route show default dev "$IFACE" | awk '!f {print $3; f=1}')
 
     if [ -n "${SSH_CONNECTION:-}" ]; then
         echo "NOTE: over SSH — $IFACE drops for 5-30 s while $BRIDGE takes over."
@@ -135,9 +162,15 @@ do_create() {
         connection.autoconnect-slaves yes \
         ipv4.method auto ipv6.method auto
     nmcli con add type ethernet ifname "$IFACE" master "$BRIDGE" con-name "$BRIDGE-$IFACE"
+    copy_ip_settings "$old" "$BRIDGE"
     if [ -n "$old" ]; then nmcli con down "$old" >/dev/null 2>&1 || true; fi
     nmcli con up "$BRIDGE"
     nmcli con up "$BRIDGE-$IFACE"
+
+    if ! uplink_works "$BRIDGE" "$gateway"; then
+        echo "ERROR: $BRIDGE did not bring the uplink back within ${UPLINK_TIMEOUT:-40}s; restoring ${old:-the previous setup}." >&2
+        exit 1
+    fi
 
     trap - EXIT
     ip -br addr show "$BRIDGE"

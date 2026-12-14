@@ -32,7 +32,8 @@ COPY scripts/lib/ /scripts/lib/
 FROM toolbox AS feature-definitions
 COPY config/features /config/features
 RUN cd /config/features \
-    && find . \( -name 'packages.*' -o -name kernel-module.sh \) -print0 \
+    && { find . -mindepth 1 -maxdepth 1 -type d -print0; \
+         find . \( -name 'packages.*' -o -name kernel-module.sh \) -print0; } \
         | cpio --null --pass-through --make-directories /definitions
 
 
@@ -46,8 +47,9 @@ RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
 
 FROM toolbox AS rootfs
 ARG VERSION=dev
+ARG VARIANT
 ARG FEATURES
-ENV VERSION=${VERSION} LOCAL_RPMS=/kernel-modules/rpms
+ENV VERSION=${VERSION} VARIANT=${VARIANT} LOCAL_RPMS=/kernel-modules/rpms KERNEL_VERSION_FILE=/kernel-modules/kernel-version
 
 COPY scripts/install-packages.sh scripts/feature-files.sh /scripts/
 COPY --from=feature-definitions /definitions /config/features
@@ -69,6 +71,10 @@ COPY scripts/apply-overlay.sh /scripts/
 COPY config/features /config/features
 RUN /scripts/apply-overlay.sh /rootfs $(/scripts/feature-files.sh rootfs ${FEATURES})
 COPY config/partitions/*.conf /rootfs/usr/lib/repart.d/
+COPY config/trust /config/trust
+RUN if [ -s /config/trust/manifest-keyring.pgp ]; then \
+        install -D -m 0644 /config/trust/manifest-keyring.pgp /rootfs/usr/lib/systemd/import-pubring.pgp; \
+    fi
 RUN --mount=type=secret,id=data.key \
     install -D -m 0600 /run/secrets/data.key /rootfs/usr/share/myosc/keys/data.key
 
@@ -124,10 +130,11 @@ RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \
 
 FROM toolbox AS image
 ARG VERSION=dev
+ARG VARIANT
 ARG SOURCE_DATE_EPOCH=0
 ARG EXTRA_CMDLINE=
 ARG FEATURES
-ENV VERSION=${VERSION} SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} EXTRA_CMDLINE=${EXTRA_CMDLINE}
+ENV VERSION=${VERSION} VARIANT=${VARIANT} SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} EXTRA_CMDLINE=${EXTRA_CMDLINE}
 
 COPY scripts/ /scripts/
 COPY config/boot /config/boot
@@ -149,6 +156,11 @@ RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \
         $(/scripts/feature-files.sh cmdline.txt ${FEATURES})
 
 RUN /scripts/build-disk-image.sh /esp /sealed-root /config/partitions /out
+
+ARG GIT_REVISION=unknown
+RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \
+    GIT_REVISION=${GIT_REVISION} FEATURES="${FEATURES}" /scripts/write-build-manifest.sh /rootfs /esp /out/build-manifest.json \
+    && /scripts/audit-dependencies.sh /rootfs /nonexistent /out/unresolved-requirements.txt
 
 
 FROM scratch AS artifacts

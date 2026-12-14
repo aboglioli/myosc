@@ -19,7 +19,7 @@ main() {
     local root=$1 overlay
     shift
     for overlay in "$@"; do
-        apply_overlay "$overlay" "$root" IMAGE_NAME IMAGE_ARCH RELEASE_URL FEDORA_RELEASE VERSION
+        apply_overlay "$overlay" "$root" IMAGE_NAME VARIANT IMAGE_ARCH RELEASE_URL FEDORA_RELEASE VERSION
     done
 }
 

@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Safety checks for account changes, so an operator cannot lock themselves or everyone out.
+#
+# Usage: user-guard name-valid <name>
+#        user-guard can-forget <name>      refuses the invoking operator and the last administrator who can log in
+#        user-guard can-lock-root          requires a wheel user who can log in, with a password and a real shell
+#
+# Environment: SUDO_USER (the operator), ROOT (a root to read accounts from, default /)
+
+set -euo pipefail
+
+readonly ROOT=${ROOT:-/}
+
+die() {
+    echo "myosc: $*" >&2
+    exit 1
+}
+
+can_log_in() {
+    local user=$1 status shell expiry
+    status=$(passwd --root "$ROOT" --status "$user" | cut -d' ' -f2)
+    [ "$status" = P ] || return 1
+    shell=$(getent passwd "$user" | cut -d: -f7)
+    case $shell in
+        '' | */nologin | */false) return 1 ;;
+    esac
+    expiry=$(chage --root "$ROOT" --list "$user" | sed -n 's/^Account expires[[:space:]]*:[[:space:]]*//p')
+    [ "$expiry" = never ] || [ "$(date -d "$expiry" +%s)" -gt "$(date +%s)" ]
+}
+
+administrators() {
+    getent group wheel | cut -d: -f4 | tr ',' '\n' | sed '/^$/d'
+}
+
+administrators_who_can_log_in() {
+    local user
+    for user in $(administrators); do
+        if can_log_in "$user"; then echo "$user"; fi
+    done
+}
+
+main() {
+    local command=${1:-} name=${2:-} remaining
+    case $command in
+        name-valid)
+            [[ $name =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "'$name' is not a valid user name (lowercase letters, digits, - and _, at most 32)"
+            ;;
+        can-forget)
+            [ "$name" != "${SUDO_USER:-}" ] || die "refusing '$name': it is the account running this command"
+            [ "$name" != root ] || die "refusing root"
+            remaining=$(administrators_who_can_log_in | grep --invert-match --line-regexp --fixed-strings "$name" || true)
+            if [[ $'\n'$(administrators)$'\n' == *$'\n'"$name"$'\n'* ]] && [ -z "$remaining" ]; then
+                die "refusing '$name': it is the last administrator who can log in"
+            fi
+            ;;
+        can-lock-root)
+            [ -n "$(administrators_who_can_log_in)" ] \
+                || die "no wheel user can log in (password, shell and expiry are checked): run 'myosc user-create <name>' first, or root would be the only way in"
+            ;;
+        *) die "usage: user-guard name-valid|can-forget|can-lock-root [name]" ;;
+    esac
+}
+
+main "$@"
