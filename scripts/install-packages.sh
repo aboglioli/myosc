@@ -2,7 +2,8 @@
 # Installs the packages named in the given list files into a root directory with dnf5.
 #
 # Usage: install-packages.sh <root> <package-list>...
-# Environment: LOCAL_RPMS (optional directory of extra .rpm files to install too)
+# Environment: LOCAL_RPMS (optional directory of extra .rpm files to install too),
+#              KERNEL_VERSION_FILE (optional file with the kernel version-release.arch to install exactly)
 
 set -euo pipefail
 
@@ -14,6 +15,8 @@ source "$LIB_DIR/image-identity.sh"
 source "$LIB_DIR/entry-list.sh"
 
 readonly LOCAL_RPMS=${LOCAL_RPMS:-}
+readonly KERNEL_VERSION_FILE=${KERNEL_VERSION_FILE:-}
+readonly KERNEL_PACKAGES=(kernel kernel-core kernel-modules kernel-modules-core kernel-modules-extra)
 readonly DNF_CACHE=/var/cache/libdnf5
 readonly UNUSED_KERNEL_INSTALL_HOOKS=(20-grub.install 50-dracut.install 51-dracut-rescue.install)
 
@@ -39,6 +42,15 @@ remove_package_manager_state() {
     rm -rf "$root"/var/cache/* "$root"/var/lib/dnf "$root"/var/log/*
 }
 
+pinned_kernel_packages() {
+    local version package
+    [ -n "$KERNEL_VERSION_FILE" ] || return 0
+    version=$(cat "$KERNEL_VERSION_FILE")
+    for package in "${KERNEL_PACKAGES[@]}"; do
+        echo "$package-$version"
+    done
+}
+
 local_rpm_files() {
     [ -n "$LOCAL_RPMS" ] && find "$LOCAL_RPMS" -name '*.rpm' | sort
     return 0
@@ -48,7 +60,7 @@ main() {
     local root=$1
     shift
     local packages
-    mapfile -t packages < <(list_entries "$@"; local_rpm_files)
+    mapfile -t packages < <(list_entries "$@"; local_rpm_files; pinned_kernel_packages)
 
     echo "Installing ${#packages[@]} packages into $root"
     mask_unused_kernel_install_hooks "$root"

@@ -49,7 +49,7 @@ FROM toolbox AS rootfs
 ARG VERSION=dev
 ARG VARIANT
 ARG FEATURES
-ENV VERSION=${VERSION} VARIANT=${VARIANT} LOCAL_RPMS=/kernel-modules/rpms
+ENV VERSION=${VERSION} VARIANT=${VARIANT} LOCAL_RPMS=/kernel-modules/rpms KERNEL_VERSION_FILE=/kernel-modules/kernel-version
 
 COPY scripts/install-packages.sh scripts/feature-files.sh /scripts/
 COPY --from=feature-definitions /definitions /config/features

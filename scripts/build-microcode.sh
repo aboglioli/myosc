@@ -10,6 +10,15 @@ set -euo pipefail
 readonly SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:?set SOURCE_DATE_EPOCH}
 readonly EARLY_DIR=kernel/x86/microcode
 
+# require_vendor_payload <root> <archive> <firmware-directory> <archive-file>: when the root ships a vendor's
+# microcode files, the archive must contain that vendor's blob, whatever else it holds.
+require_vendor_payload() {
+    local root=$1 archive=$2 directory=$3 file=$4 listing
+    [ -n "$(find "$root/usr/lib/firmware/$directory" -type f -print -quit 2> /dev/null)" ] || return 0
+    listing=$(cpio --extract --list --quiet < "$archive" 2> /dev/null)
+    [[ $listing == *"$EARLY_DIR/$file"* ]] || { echo "The root ships $directory but the early archive has no $file" >&2; return 1; }
+}
+
 main() {
     local root=$1 output=$2 workdir
     workdir=$(mktemp -d)
@@ -27,6 +36,8 @@ main() {
     )
     rm -rf "$workdir"
     test -s "$output"
+    require_vendor_payload "$root" "$output" intel-ucode GenuineIntel.bin
+    require_vendor_payload "$root" "$output" amd-ucode AuthenticAMD.bin
 }
 
 main "$@"
