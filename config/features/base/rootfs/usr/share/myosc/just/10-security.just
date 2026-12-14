@@ -27,7 +27,7 @@ security-check: _root
     case "$(passwd -S root | cut -d' ' -f2)" in
         L|LK) ok "root is locked" ;;
         NP) bad "root has an empty password" ;;
-        *) bad "root has a password: lock it with 'passwd -l root'" ;;
+        *) bad "root has a password: lock it with 'myosc root-lock'" ;;
     esac
     if [ -e /efi/keys/data.key ]; then bad "the bootstrap key is on the unencrypted ESP: rm -f /efi/keys/data.key"; else ok "no bootstrap key on the ESP"; fi
     if authselect check >/dev/null 2>&1; then ok "authselect configuration valid"; else bad "authselect check failed"; fi

@@ -26,7 +26,7 @@ root-lock: _root
     #!/usr/bin/env bash
     set -euo pipefail
     for user in $(getent group wheel | cut -d: -f4 | tr ',' ' '); do
-        [ "$(passwd -S "$user" | cut -d' ' -f2)" = PS ] && { passwd -l root; exit 0; }
+        [ "$(passwd -S "$user" | cut -d' ' -f2)" = P ] && { passwd -l root; exit 0; }
     done
     echo "no wheel user has a password: run 'myosc user-create <name>' first, or root would be the only way in" >&2
     exit 1
