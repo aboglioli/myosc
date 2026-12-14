@@ -10,42 +10,11 @@ verity:
 
 [group('security')]
 security-check: _root
-    #!/usr/bin/env bash
-    set -uo pipefail
-    status=0
-    ok() { printf 'ok    %s\n' "$*"; }
-    bad() { printf 'FAIL  %s\n' "$*" >&2; status=1; }
-    [ "$(cat /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null | tail -c1 | od -An -tu1 | tr -d ' ')" = 1 ] && ok "secure boot enabled" || bad "secure boot is off"
-    [ "$(cat /sys/module/dm_verity/parameters/require_signatures 2>/dev/null)" = Y ] && ok "verity signatures required" || bad "verity signatures not required"
-    [ "$(getenforce)" = Enforcing ] && ok "selinux enforcing" || bad "selinux not enforcing"
-    grep -q lockdown=integrity /proc/cmdline && ok "kernel lockdown" || bad "kernel lockdown missing"
-    if cryptsetup luksOpen --test-passphrase --key-file /usr/share/myosc/keys/data.key /dev/disk/by-partlabel/data >/dev/null 2>&1; then
-        bad "the bootstrap key still unlocks the data partition: run 'myosc data-seal'"
-    else
-        ok "bootstrap key no longer unlocks the data partition"
-    fi
-    case "$(passwd -S root | cut -d' ' -f2)" in
-        L|LK) ok "root is locked" ;;
-        NP) bad "root has an empty password" ;;
-        *) bad "root has a password: lock it with 'myosc root-lock'" ;;
-    esac
-    if [ -e /efi/keys/data.key ]; then bad "the bootstrap key is on the unencrypted ESP: rm -f /efi/keys/data.key"; else ok "no bootstrap key on the ESP"; fi
-    if authselect check >/dev/null 2>&1; then ok "authselect configuration valid"; else bad "authselect check failed"; fi
-    failed=$(systemctl --failed --no-legend --plain | cut -d' ' -f1 | tr '\n' ' ')
-    [ -z "$failed" ] && ok "no failed units" || bad "failed units: $failed"
-    errors=$(btrfs device stats /var 2>/dev/null | awk '$NF != 0')
-    [ -z "$errors" ] && ok "btrfs device stats are clean" || bad "btrfs device errors: $errors"
-    exit $status
+    @/usr/libexec/myosc/security-check
 
 [group('security')]
 data-seal: _root
-    #!/usr/bin/env bash
-    set -euo pipefail
-    device=/dev/disk/by-partlabel/data
-    systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs= --tpm2-public-key-pcrs=11 --unlock-key-file=/usr/share/myosc/keys/data.key "$device"
-    systemd-cryptenroll --recovery-key --unlock-key-file=/usr/share/myosc/keys/data.key "$device"
-    cryptsetup luksKillSlot --key-file /usr/share/myosc/keys/data.key "$device" 0
-    echo "The disk now unlocks through the TPM and the recovery key printed above. Store that key safely."
+    @/usr/libexec/myosc/data-seal
 
 [group('security')]
 enroll-keys:

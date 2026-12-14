@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Prints the block device that holds the LUKS container behind the mounted data volume, found from
+# the mount of /var rather than from a partition label, so a second disk with the same labels is never mistaken for it.
+
+set -euo pipefail
+
+mapper=$(findmnt --noheadings --output SOURCE /var | sed 's/\[.*//')
+[ -b "$mapper" ] || { echo "myosc: /var is not on a device-mapper volume ($mapper)" >&2; exit 1; }
+device=$(cryptsetup status "$mapper" | sed -n 's/^ *device: *//p')
+[ -b "$device" ] || { echo "myosc: cannot find the LUKS device behind $mapper" >&2; exit 1; }
+echo "$device"
