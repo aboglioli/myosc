@@ -30,6 +30,9 @@ env:
   IS_RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
+  EROFS_ZSTD_LEVEL: ${{ vars.EROFS_ZSTD_LEVEL }}
+  INITRD_ZSTD_LEVEL: ${{ vars.INITRD_ZSTD_LEVEL }}
+  RELEASE_ZSTD_LEVEL: ${{ vars.RELEASE_ZSTD_LEVEL }}
 
 jobs:
   plan:
@@ -122,7 +125,7 @@ jobs:
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
           if [ "$IS_RELEASE" = true ]; then export MYOSC_REQUIRE_KEYS=1; fi
-          sudo --preserve-env=MYOSC_VERSION,VARIANT,SOURCE_DATE_EPOCH,MYOSC_REQUIRE_KEYS ./build.sh image
+          sudo --preserve-env=MYOSC_VERSION,VARIANT,SOURCE_DATE_EPOCH,MYOSC_REQUIRE_KEYS,EROFS_ZSTD_LEVEL,INITRD_ZSTD_LEVEL ./build.sh image
 
       - name: Stage the release files
         run: |

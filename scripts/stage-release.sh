@@ -16,6 +16,8 @@ SCRIPT_DIR=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 LIB_DIR=$SCRIPT_DIR/lib
 IMAGE_CONFIG=${IMAGE_CONFIG:-$SCRIPT_DIR/../config/image.conf}
 
+# shellcheck source=lib/build-profile.sh
+source "$LIB_DIR/build-profile.sh"
 # shellcheck source=lib/image-identity.sh
 source "$LIB_DIR/image-identity.sh"
 # shellcheck source=lib/partition-uuid.sh
@@ -28,7 +30,7 @@ readonly PART_LIMIT_BYTES=$((2000 * 1024 * 1024))
 readonly ASSET_LIMIT_BYTES=$((2000 * 1024 * 1024))
 
 compress() {
-    zstd --quiet --force -19 --threads=0 -o "$2" "$1"
+    zstd --quiet --force "-$(release_zstd_level)" --threads=0 -o "$2" "$1"
 }
 
 require_empty_directory() {

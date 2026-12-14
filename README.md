@@ -21,10 +21,12 @@ needs no build: it lints every script, validates the feature directories and run
 
 ## Build modes and faster iteration
 
-`BUILD_MODE=release` (the default) compresses the root with erofs zstd level 19 and the initrd with zstd
-level 19: the smallest artifacts, for anything you ship. `BUILD_MODE=dev ./build.sh image` uses zstd levels
-1 and 3 instead: much faster to build, larger files. Only the `sealed-root`, `initrd` and `image` stages
-depend on the mode, so switching does not reinstall packages.
+`BUILD_MODE=release` (the default) compresses the root, the initrd and the release files with zstd level 3. A
+higher level shrinks the artifacts by a few percent and multiplies the build time (level 19 on the root alone took
+over half an hour on a CI runner), so the default favors time. `BUILD_MODE=dev ./build.sh image` uses level 1 for the
+root. Set `EROFS_ZSTD_LEVEL`, `INITRD_ZSTD_LEVEL` (for `build.sh`) or `RELEASE_ZSTD_LEVEL` (for `stage-release.sh`) to
+a level from 1 to 22 to change one artifact; the release workflow reads them from repository variables of the same names. Only the `sealed-root`, `initrd` and `image` stages depend on these, so
+changing them does not reinstall packages.
 
 Other ways to shorten a test cycle:
 

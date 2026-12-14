@@ -16,6 +16,8 @@
 #                       which no release carries, so it never finds an update; set it empty for base only
 #   MYOSC_REQUIRE_KEYS  set to refuse to create keys: the build fails when one is missing, as a release must be signed with the existing keys
 #   BUILD_MODE          release (default): best compression; dev: fast to build, larger artifacts
+#   EROFS_ZSTD_LEVEL, INITRD_ZSTD_LEVEL
+#                       zstd level (1 to 22) of the root filesystem and of the initrd, instead of the mode's default (3 in release)
 #   EXTRA_CMDLINE       kernel arguments appended to the UKI command line, e.g. "console=ttyS0"
 
 set -euo pipefail
@@ -47,6 +49,8 @@ else
 fi
 readonly EXTRA_CMDLINE=${EXTRA_CMDLINE:-}
 readonly BUILD_MODE=${BUILD_MODE:-release}
+readonly EROFS_ZSTD_LEVEL=${EROFS_ZSTD_LEVEL:-}
+readonly INITRD_ZSTD_LEVEL=${INITRD_ZSTD_LEVEL:-}
 
 validate_version "$VERSION" || exit 1
 
@@ -105,6 +109,8 @@ podman_build() {
         --build-arg "FEATURES=$FEATURES" \
         --build-arg "EXTRA_CMDLINE=$EXTRA_CMDLINE" \
         --build-arg "BUILD_MODE=$BUILD_MODE" \
+        --build-arg "EROFS_ZSTD_LEVEL=$EROFS_ZSTD_LEVEL" \
+        --build-arg "INITRD_ZSTD_LEVEL=$INITRD_ZSTD_LEVEL" \
         --secret "id=data.key,src=$KEYS_DIR/data.key" \
         --secret "id=boot.key,src=$KEYS_DIR/boot.key" \
         --secret "id=boot.crt,src=$KEYS_DIR/boot.crt" \
