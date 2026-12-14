@@ -9,7 +9,8 @@ writes a signed, bootable disk image.
 ## Quick start
 
 ```bash
-EXTRA_CMDLINE="console=ttyS0" ./build.sh image   # build everything into out/
+EXTRA_CMDLINE="console=ttyS0" ./build.sh image   # build the default variant into out/
+VARIANT=server ./build.sh image                  # build another variant (see Variants)
 ./vm.sh fresh                                    # boot it in qemu; log in as root, password "myosc"
 ./install-to-disk.sh /dev/sdX                    # write it to a USB stick or disk (erases it)
 ./plan-partitions.sh 128G                        # preview how first boot partitions a 128G disk
@@ -83,6 +84,25 @@ firmware -> systemd-boot (our key) -> UKI (our key, with CPU microcode and a sig
 State lives in four btrfs subvolumes of the data partition: `/var`, `/home`, `/srv` and `/etc` (the overlay
 layers). A file nobody touched keeps following the image; a file this host changed lives in the upper layer.
 
+## Variants
+
+A variant is a named role: the list of features it contains, in `config/variants/<name>.conf`. Releases carry
+one set of artifacts per variant and a host only updates from the files of its own variant, so a server is never
+moved onto a desktop image.
+
+| Variant | Features beside `base` |
+|---|---|
+| `server` | `firmware containers virt` |
+| `laptop` | `firmware laptop devel containers virt desktop` |
+| `laptop-nvidia` | `firmware laptop devel containers virt nvidia desktop` |
+
+`VARIANT=<name> ./build.sh image` builds one; the default is `DEFAULT_VARIANT` in `config/image.conf`. Artifacts are
+named `myosc-<variant>_<version>_x86-64.*`, the booted variant is `VARIANT_ID` in `/etc/os-release`, and
+`myosc rollback` and the sysupdate transfers only consider entries of that variant. `FEATURES="a b" ./build.sh image`
+builds the variant `custom` instead: it is for local experiments, no release carries it, so it never finds an update.
+Only the x86-64 server, laptop and laptop-nvidia roles are release targets; none has been qualified on every
+hardware model, so treat a new machine as untested until the checks in "Qualifying a host" pass.
+
 ## Features
 
 The image is `base` plus the features in `FEATURES`: `firmware`, `laptop`, `devel`, `containers` (podman, Incus,
@@ -136,7 +156,7 @@ without one are created on first boot.
 
 | To | Edit |
 |---|---|
-| Add or remove a package | `packages.txt` of a feature in `config/features/`, or a new feature directory built with `FEATURES="desktop mylist"` |
+| Add or remove a package | `packages.txt` of a feature in `config/features/`, or a new feature directory built with `FEATURES="desktop mylist"` (a `custom` build) |
 | Add a file, unit or setting to the OS | a file under `rootfs/` of the feature that needs it (`base` for everything), at its final path |
 | Change what the initrd does | `config/initrd/rootfs/`; every `.service` and `.mount` unit there is enabled automatically |
 | Build an out-of-tree kernel module | `kernel-module.sh` in a feature directory |
@@ -157,11 +177,11 @@ and `/etc/myosc/just` is imported, so a feature adds recipes by shipping a file.
 | update | `update`, `check-update`, `versions`, `status`, `rollback`, `boot-sync`, `vacuum` |
 | users | `user-create`, `user-forget`, `root-lock` |
 | security | `secure-boot`, `verity`, `security-check`, `data-seal`, `enroll-keys` |
-| etc | `etc-list`, `etc-diff`, `etc-reset` |
+| etc | `etc-list`, `etc-diff`, `etc-reset`, `etc-reset-queue` |
 | hardware | `power`, `firmware-update`, `hardware` |
 | network | `network`, `wifi`, `firewall`, `bridge-create`, `bridge-status`, `bridge-delete` |
 
-`user-create` adds the user to `wheel` and to the hardware and virtualization groups that exist on the host. `root-lock` locks the root password, and refuses to run until a `wheel` user has a password. `firmware-update` updates device firmware only: UEFI capsule (BIOS) updates are disabled in `fwupd`, because no `fwupd` ESP integration is set up.
+`user-create` adds the user to `wheel` and to the hardware and virtualization groups that exist on the host. `root-lock` locks the root password, and refuses to run until a `wheel` user can log in. `firmware-update` updates device firmware only: UEFI capsule (BIOS) updates are disabled in `fwupd`, because no `fwupd` ESP integration is set up.
 
 `myosc update` is an A/B update through `systemd-sysupdate` (`usr/lib/sysupdate.d`): the new root, verity tree and
 signature go to the idle slot and the signed UKI is written last, with three boot tries. `myosc boot-sync` copies the image's signed systemd-boot to the ESP after an update that changes it. systemd-boot falls
@@ -170,43 +190,116 @@ into the files and `SHA256SUMS` the transfers download, and the compressed disk 
 
 ## Releases
 
-Pushing a tag `YYYY.MM.DD.NN` (`-rc.N` for a prerelease) runs `.github/workflows/release.yml`: it builds the image
-with the keys in the repository secrets, runs `scripts/stage-release.sh` and publishes the files as a GitHub Release.
-Installed systems update from `releases/latest/download/` (`RELEASE_URL` in `config/image.conf`), which skips
-prereleases and drafts, so a release only becomes the update target once every file is uploaded. Running the
-workflow by hand builds with throwaway keys and uploads nothing.
+Pushing a tag `YYYY.MM.DD.NN` (`-rc.N` or `-beta.N` for a prerelease; `-alpha.N` does not fit in a partition label)
+runs `.github/workflows/release.yml`. It builds every variant in parallel with the keys in the repository secrets,
+stages each with `scripts/stage-release.sh`, uploads them to a draft release, merges the per-variant manifests into one
+`SHA256SUMS`, signs it (`SHA256SUMS.gpg`), checks that the release holds exactly the files the manifest lists, and only
+then publishes it. Installed systems update from `releases/latest/download/` (`RELEASE_URL` in `config/image.conf`),
+which skips prereleases and drafts, so a release becomes the update target only when it is complete and signed.
+Running the workflow by hand builds one variant with throwaway keys and uploads nothing.
 
-The workflow needs four repository secrets, each the base64 of a file in `keys/`: `MYOSC_BOOT_KEY`
-(`boot.key`), `MYOSC_BOOT_CRT` (`boot.crt`), `MYOSC_PCR_KEY` (`pcr.key`) and `MYOSC_DATA_KEY` (`data.key`).
-Use the same keys for every release: hosts trust the boot certificate and unlock the disk with the data key.
+Each variant contributes the root, verity tree and verity signature as compressed partition images, the signed UKI,
+the compressed disk image to install from (split in `.partNN` files when it exceeds the 2000 MiB asset limit) and
+`myosc-<variant>_<version>_x86-64.build-manifest.json`, which records the source revision, the features, the kernel,
+every installed package, the repository definitions and the fingerprints of the keys the image trusts. A failed
+variant leaves the release a draft; nothing is published half done.
+
+Zstd levels are configurable (default 3, see "Build modes"); `EROFS_ZSTD_LEVEL`, `INITRD_ZSTD_LEVEL` and
+`RELEASE_ZSTD_LEVEL` repository variables change them for the workflow.
+
+### Keys and secrets
+
+Four secrets are base64 files from `keys/`: `MYOSC_BOOT_KEY` (`boot.key`), `MYOSC_BOOT_CRT` (`boot.crt`),
+`MYOSC_PCR_KEY` (`pcr.key`) and `MYOSC_DATA_KEY` (`data.key`). A release build refuses to create keys: it fails when one
+is missing, and `scripts/restore-keys.sh` checks that they belong together. A fifth secret, `MYOSC_MANIFEST_KEY`, is the
+private half of the update manifest key.
 
 ```bash
 base64 --wrap=0 keys/boot.key | gh secret set MYOSC_BOOT_KEY
 base64 --wrap=0 keys/boot.crt | gh secret set MYOSC_BOOT_CRT
 base64 --wrap=0 keys/pcr.key | gh secret set MYOSC_PCR_KEY
 base64 --wrap=0 keys/data.key | gh secret set MYOSC_DATA_KEY
+scripts/generate-manifest-key.sh manifest-key.b64    # once; commits nothing, prints the fingerprint
+gh secret set MYOSC_MANIFEST_KEY < manifest-key.b64 && rm manifest-key.b64
 ```
 
-To install from a release, download `myosc_<version>_x86-64.raw.zst` and write it with
-`./install-to-disk.sh /dev/sdX myosc_<version>_x86-64.raw.zst`. When the image is split in `.raw.zst.part00`,
-`.part01`, ... files, join them first: `cat myosc_<version>_x86-64.raw.zst.part* > myosc_<version>_x86-64.raw.zst`.
+`generate-manifest-key.sh` writes the public key to `config/trust/manifest-keyring.pgp`; commit it. Every image
+carries it as `/usr/lib/systemd/import-pubring.pgp`, and `myosc update` runs `systemd-sysupdate --verify=yes`, so a
+manifest not signed by that key is refused. An image built without the keyring cannot update unless
+`MYOSC_INSECURE_UPDATE=1` is set. A signature proves who published the files, not that they are the newest: sysupdate
+never installs a version older than the one it holds, and a withheld or replayed old manifest only keeps a host where it is.
+
+**Rotation.** The boot key, the manifest key and the data key are each trusted by hosts that already exist, so
+replacing one needs a transition: ship an image that trusts both (the new boot certificate enrolled alongside the old one,
+or the new manifest key added to the keyring), wait until every host runs it, then retire the old one. Replacing
+`manifest-keyring.pgp` in one step strands every installed host on its current version, and `generate-manifest-key.sh`
+refuses to overwrite it for that reason. Losing the boot key means re-enrolling a new certificate on every host by hand.
+
+To install from a release, download the `.raw.zst` of your variant, its `SHA256SUMS` and `SHA256SUMS.gpg`, and run
+`./install-to-disk.sh /dev/sdX myosc-<variant>_<version>_x86-64.raw.zst`. The installer verifies the signature
+against `config/trust/manifest-keyring.pgp` and the checksum, joins `.partNN` files itself, and refuses a disk that is
+mounted, used as swap, held by another device or too small. `--unverified` skips verification and says so.
 
 ## Security chain
 
 - Firmware starts systemd-boot directly, with no shim. The boot certificate is the PK, KEK and db key.
-  `loader/keys/auto` on the ESP enrols it when the firmware is in Setup Mode: automatically in a VM. On hardware, enrol
-  the key from the firmware setup.
+  `loader/keys/auto` on the ESP lets systemd-boot enrol it when the firmware is in Setup Mode: automatically in a
+  virtual machine, after a confirmation or from the firmware setup on hardware. Nothing forces enrolment; until it is
+  done Secure Boot does not constrain the host, which `myosc security-check` reports.
 - The kernel only accepts a root whose verity root hash is signed by a key in that database
-  (`dm_verity.require_signatures=1`); the signature rides in the initrd inside the signed UKI.
-- `myosc data-seal` binds the disk key to the TPM through the signed policy in the UKI (PCR 11), adds a
-  recovery key and removes the bootstrap key. Run `myosc security-check` before trusting a host.
+  (`dm_verity.require_signatures=1`); the signature rides in the initrd inside the signed UKI. Kernel modules must be
+  signed with the boot key (`module.sig_enforce=1`), and the build verifies each one is built for the installed kernel.
+- `myosc data-seal` binds the disk key to the TPM through the signed policy in the UKI (PCR 11), proves that the TPM
+  alone unlocks the disk, creates a recovery key, and only then removes the bootstrap key, authorized by the recovery
+  key. Write the recovery key down before continuing: it is shown once. Run `myosc security-check` before trusting a
+  host; a check that cannot run counts as a failure.
+- The ESP is mounted by a generator from the PARTUUID the firmware booted from (`LoaderDevicePartUUID`), so a second
+  myosc disk with the same labels cannot receive an update meant for the running one. `myosc boot-sync` and
+  `myosc update` run `esp-check` first and refuse when the ESP is not the boot one.
+
+## Updates, health and rollback
+
+A new version boots with three tries. `myosc-health.service` runs the base checks (and any executable in
+`/usr/lib/myosc/health.d` or `/etc/myosc/health.d`) before `boot-complete.target`; only when they pass does
+`systemd-bless-boot` mark the entry good. Otherwise systemd-boot falls back to the previous entry. `myosc rollback` has
+three modes: `once` boots the previous version one time, `pin` makes it the default until `unpin`, and `unpin` returns to
+the newest. `myosc update` unpins automatically when a newer version exists.
+
+A/B rolls back the root only. `/etc` (the overlay's upper layer) and `/var` are not versioned: a configuration or data
+migration done by a newer version stays after a rollback, so keep migrations backward compatible and back up data before an
+update that changes it.
+
+`myosc etc-reset <path>...` queues paths of `/etc` to return to the image's version. The initrd removes them before
+mounting the overlay on the next boot (the layer is never edited while mounted), after refusing paths that escape
+`/etc`; `myosc etc-reset-queue` shows the queue and `etc-reset-queue cancel` drops it.
+
+`myosc user-forget` refuses the account running the command and the last administrator who can log in, and `root-lock`
+checks that a wheel user has a usable password, a real shell and an unexpired account. Recipe arguments reach scripts as
+arguments, never spliced into shell text. `myosc bridge-create` carries over the static address, routes and DNS of the
+profile it replaces and, if the bridge does not bring the uplink back within 40 seconds, restores the previous profile.
+
+## Qualifying a host
+
+Run on any new hardware model before relying on it, and keep the output with the host's notes:
+
+- `myosc security-check` passes, `myosc secure-boot` shows enforcement, and `myosc data-seal` completed.
+- The microcode archive in the UKI matches the CPU vendor (`dmesg | grep microcode`), and `myosc hardware` shows the
+  expected GPU, network and audio devices.
+- `myosc update` from the previous release reaches `boot-complete.target` and `myosc rollback` returns to it.
+- Laptops: suspend and resume work, and on hybrid graphics the discrete GPU reaches runtime suspend when idle.
+- Servers: the bridge comes up (`myosc bridge-create`), and virtualization and containers start a workload.
+
+x86-64 is the only tested architecture. The kernel, firmware and the early microcode archive are the Fedora packages
+of the build; the build fails if the root ships a vendor's microcode and the archive lacks it.
 
 ## Before real hardware
 
-- `keys/data.key` is the bootstrap LUKS key and sits in the initrd on the unencrypted ESP. Add a passphrase
-  or TPM2 keyslot with `systemd-cryptenroll`, then remove slot 0 with `cryptsetup luksKillSlot`.
-- Put the firmware in Secure Boot Setup Mode (clear the platform key) so the boot certificate enrols itself. Modules are signed with the same key, so NVIDIA loads once it is enrolled.
+- The bootstrap LUKS key `keys/data.key` sits in the initrd on the unencrypted ESP, so a host is only protected after
+  `myosc data-seal`. Until then anyone holding the disk can read it.
+- Enrol the boot certificate from the firmware setup (or put the firmware in Setup Mode), then check with `myosc secure-boot`.
+  Modules are signed with the same key, so NVIDIA loads once it is enrolled.
 - SELinux is enforcing. Add `audit=1` to the command line to see denials.
-- Two myosc disks attached at once can collide on the `esp` and `data` partition labels.
+- Detach installer media before updating: see the ESP note above; the check refuses a mismatch rather than writing to
+  the wrong disk.
 - First boot takes the root password from the `passwd.hashed-password.root` credential, or prompts for it.
 - The disk needs at least 13G for both slots and a data partition.
