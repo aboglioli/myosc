@@ -45,7 +45,7 @@ apply_cpu_ceiling() {
     for policy in /sys/devices/system/cpu/cpu*/cpufreq; do
         max=$(cat "$policy/cpuinfo_max_freq" 2>/dev/null || true)
         min=$(cat "$policy/cpuinfo_min_freq" 2>/dev/null || true)
-        [ -n "$max" ] && [ -n "$min" ] || continue
+        if [ -z "$max" ] || [ -z "$min" ]; then continue; fi
         target=$(( max * pct / 100 ))
         [ "$target" -lt "$min" ] && target=$min
         write_if_present "$target" "$policy/scaling_max_freq"

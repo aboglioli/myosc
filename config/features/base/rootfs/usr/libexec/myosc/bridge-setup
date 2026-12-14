@@ -123,7 +123,7 @@ do_create() {
     # A failure past here leaves a headless host with no way back in.
     restore() {
         nmcli con delete "$BRIDGE" "$BRIDGE-$IFACE" >/dev/null 2>&1 || true
-        [ -n "$old" ] && nmcli con up "$old" >/dev/null 2>&1 || true
+        if [ -n "$old" ]; then nmcli con up "$old" >/dev/null 2>&1 || true; fi
     }
     trap restore EXIT
 
@@ -135,7 +135,7 @@ do_create() {
         connection.autoconnect-slaves yes \
         ipv4.method auto ipv6.method auto
     nmcli con add type ethernet ifname "$IFACE" master "$BRIDGE" con-name "$BRIDGE-$IFACE"
-    [ -n "$old" ] && nmcli con down "$old" >/dev/null 2>&1 || true
+    if [ -n "$old" ]; then nmcli con down "$old" >/dev/null 2>&1 || true; fi
     nmcli con up "$BRIDGE"
     nmcli con up "$BRIDGE-$IFACE"
 
