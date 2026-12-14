@@ -9,6 +9,7 @@
 set -euo pipefail
 
 LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
+IMAGE_CONFIG=$(realpath "$LIB_DIR/../../config/image.conf")
 
 # shellcheck source=lib/image-identity.sh
 source "$LIB_DIR/image-identity.sh"
