@@ -37,7 +37,7 @@ release version:
 check: lint features test
 
 lint:
-    shellcheck -S style *.sh scripts/*.sh scripts/lib/*.sh tests/*.sh config/features/*/rootfs/usr/libexec/*/* config/features/*/rootfs/usr/bin/*
+    shellcheck -S style *.sh scripts/*.sh scripts/lib/*.sh tests/*.sh config/features/*/rootfs/usr/libexec/*/* config/initrd/rootfs/usr/libexec/*/* config/features/*/rootfs/usr/bin/* config/features/*/rootfs/usr/lib/systemd/system-generators/*
 
 features:
     scripts/check-features.sh

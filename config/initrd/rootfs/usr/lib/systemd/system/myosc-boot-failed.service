@@ -1,0 +1,10 @@
+[Unit]
+Description=Explain how to recover from a failed boot
+DefaultDependencies=no
+IgnoreOnIsolate=yes
+
+[Service]
+Type=oneshot
+StandardOutput=journal+console
+StandardError=journal+console
+ExecStart=/usr/bin/echo "myosc: the system could not finish starting. Restart and choose the previous image in the boot menu. If the data volume cannot be unlocked, enter the recovery key when asked, or boot rescue media and unlock it from there with the recovery key. The root account is locked, so this console offers no login."

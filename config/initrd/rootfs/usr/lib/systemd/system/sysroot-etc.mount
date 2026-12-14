@@ -2,7 +2,7 @@
 Description=/sysroot/etc (overlay: factory defaults plus this host's changes)
 DefaultDependencies=no
 IgnoreOnIsolate=yes
-OnFailure=emergency.target
+OnFailure=myosc-boot-failed.service emergency.target
 After=myosc-etc-prepare.service
 Wants=myosc-etc-prepare.service
 Before=initrd.target initrd-switch-root.target

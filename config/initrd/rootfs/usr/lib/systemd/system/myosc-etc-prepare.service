@@ -2,7 +2,7 @@
 Description=Create and label the /etc overlay layers and the state subvolume roots
 DefaultDependencies=no
 IgnoreOnIsolate=yes
-OnFailure=emergency.target
+OnFailure=myosc-boot-failed.service emergency.target
 After=sysroot-.etc.mount
 Wants=sysroot-.etc.mount
 Before=sysroot-etc.mount initrd.target initrd-switch-root.target

@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Opens the encrypted data partition of the booted disk as /dev/mapper/data: first with the bootstrap
+# key, which only a freshly installed system still accepts, then through the TPM2 slot, then with a
+# passphrase or the recovery key typed at the console.
+
+set -euo pipefail
+
+readonly BOOTSTRAP_KEY=/usr/share/myosc/keys/data.key
+readonly CRYPTSETUP=/usr/lib/systemd/systemd-cryptsetup
+
+main() {
+    local device
+    device=$("$(dirname "$0")/find-data-partition")
+    "$CRYPTSETUP" attach data "$device" "$BOOTSTRAP_KEY" luks,discard && return
+    "$CRYPTSETUP" attach data "$device" - luks,discard,tpm2-device=auto
+}
+
+main

@@ -28,6 +28,8 @@ add_boot_entry_points() {
 enable_overlay_units() {
     local initrd_root=$1 overlay=$2 unit
     for unit in "$overlay"/usr/lib/systemd/system/*.{service,mount}; do
+        [ -e "$unit" ] || continue
+        grep --quiet '^\[Install\]' "$unit" || continue
         systemctl --root="$initrd_root" enable "$(basename "$unit")"
     done
 }
