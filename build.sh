@@ -13,6 +13,8 @@
 #   SOURCE_DATE_EPOCH   timestamp baked into the artifacts, default: time of the last commit
 #   FEATURES            features from config/features to include besides base, default: DEFAULT_FEATURES in config/image.conf; set it empty for base only
 #   BUILD_MODE          release (default): best compression; dev: fast to build, larger artifacts
+#   EROFS_ZSTD_LEVEL, INITRD_ZSTD_LEVEL
+#                       zstd level (1 to 22) of the root filesystem and of the initrd, instead of the mode's default (3 in release)
 #   EXTRA_CMDLINE       kernel arguments appended to the UKI command line, e.g. "console=ttyS0"
 
 set -euo pipefail
@@ -30,6 +32,8 @@ readonly SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev
 readonly FEATURES=${FEATURES-$DEFAULT_FEATURES}
 readonly EXTRA_CMDLINE=${EXTRA_CMDLINE:-}
 readonly BUILD_MODE=${BUILD_MODE:-release}
+readonly EROFS_ZSTD_LEVEL=${EROFS_ZSTD_LEVEL:-}
+readonly INITRD_ZSTD_LEVEL=${INITRD_ZSTD_LEVEL:-}
 
 usage() {
     sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -73,6 +77,8 @@ podman_build() {
         --build-arg "FEATURES=$FEATURES" \
         --build-arg "EXTRA_CMDLINE=$EXTRA_CMDLINE" \
         --build-arg "BUILD_MODE=$BUILD_MODE" \
+        --build-arg "EROFS_ZSTD_LEVEL=$EROFS_ZSTD_LEVEL" \
+        --build-arg "INITRD_ZSTD_LEVEL=$INITRD_ZSTD_LEVEL" \
         --secret "id=data.key,src=$KEYS_DIR/data.key" \
         --secret "id=boot.key,src=$KEYS_DIR/boot.key" \
         --secret "id=boot.crt,src=$KEYS_DIR/boot.crt" \

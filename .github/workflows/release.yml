@@ -29,6 +29,9 @@ jobs:
       IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/') }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      EROFS_ZSTD_LEVEL: ${{ vars.EROFS_ZSTD_LEVEL }}
+      INITRD_ZSTD_LEVEL: ${{ vars.INITRD_ZSTD_LEVEL }}
+      RELEASE_ZSTD_LEVEL: ${{ vars.RELEASE_ZSTD_LEVEL }}
     steps:
       - name: Check out
         run: |
@@ -71,7 +74,7 @@ jobs:
         run: |
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
-          sudo --preserve-env=MYOSC_VERSION,SOURCE_DATE_EPOCH ./build.sh image
+          sudo --preserve-env=MYOSC_VERSION,SOURCE_DATE_EPOCH,EROFS_ZSTD_LEVEL,INITRD_ZSTD_LEVEL ./build.sh image
 
       - name: Stage the release files
         run: |
