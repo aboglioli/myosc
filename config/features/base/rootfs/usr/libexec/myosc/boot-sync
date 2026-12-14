@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Copies the image's signed systemd-boot to the ESP, replacing a copy that differs, and verifies the result.
+# Run after an update that changes the boot loader.
+
+set -euo pipefail
+
+die() {
+    echo "myosc: $*" >&2
+    exit 1
+}
+
+loader_names() {
+    case "$(uname -m)" in
+        x86_64) echo systemd-bootx64.efi BOOTX64.EFI ;;
+        aarch64) echo systemd-bootaa64.efi BOOTAA64.EFI ;;
+        *) die "unsupported architecture $(uname -m)" ;;
+    esac
+}
+
+main() {
+    local loader removable signed target
+    "$(dirname "$0")/esp-check"
+    read -r loader removable <<< "$(loader_names)"
+    signed=/usr/lib/myosc/boot/$loader
+    [ -s "$signed" ] || die "$signed is missing"
+    for target in "/efi/EFI/systemd/$loader" "/efi/EFI/BOOT/$removable"; do
+        cmp --silent "$signed" "$target" && continue
+        install -D -m 0644 "$signed" "$target.new"
+        mv "$target.new" "$target"
+        cmp --silent "$signed" "$target" || die "$target does not match the signed loader after the copy"
+        echo "updated $target"
+    done
+}
+
+main

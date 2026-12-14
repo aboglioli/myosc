@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Decides whether this boot is good. It runs before boot-complete.target, which marks the booted image
+# as successful; while it fails the boot stays on trial and the boot loader falls back to the previous
+# image when the attempts run out.
+#
+# The base checks are built in. Features and hosts add executables to the health directories; each must
+# exit 0 when the system does what its role requires (for example: the management service answers
+# locally). A check must not depend on a remote service.
+#
+# Usage: health-check
+# Environment: HEALTH_DIRS (colon separated, default /usr/lib/myosc/health.d:/etc/myosc/health.d)
+
+set -uo pipefail
+
+readonly HEALTH_DIRS=${HEALTH_DIRS:-/usr/lib/myosc/health.d:/etc/myosc/health.d}
+readonly CHECK_TIMEOUT=60
+failures=0
+
+fail() {
+    echo "health: FAIL $*" >&2
+    failures=$((failures + 1))
+}
+
+check_mounts() {
+    local target
+    for target in /var /etc /efi; do
+        findmnt --noheadings "$target" > /dev/null 2>&1 || fail "$target is not mounted"
+    done
+    [ "$(findmnt --noheadings --output FSTYPE /)" = erofs ] || fail "the root is not the sealed image"
+}
+
+check_root_is_verified() {
+    veritysetup status root > /dev/null 2>&1 || fail "the root is not on a dm-verity device"
+}
+
+run_directory_checks() {
+    local directory check
+    local -a directories
+    IFS=: read -ra directories <<< "$HEALTH_DIRS"
+    for directory in "${directories[@]}"; do
+        [ -d "$directory" ] || continue
+        for check in "$directory"/*; do
+            [ -x "$check" ] || continue
+            timeout "$CHECK_TIMEOUT" "$check" || fail "$check exited with status $?"
+        done
+    done
+}
+
+main() {
+    check_mounts
+    check_root_is_verified
+    run_directory_checks
+    [ "$failures" -eq 0 ] || exit 1
+    echo "health: ok"
+}
+
+main
