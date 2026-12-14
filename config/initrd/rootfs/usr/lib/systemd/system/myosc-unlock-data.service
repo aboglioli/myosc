@@ -15,6 +15,7 @@ TimeoutSec=infinity
 StandardOutput=journal+console
 StandardError=journal+console
 ExecStart=/usr/libexec/myosc/unlock-data
+ExecStart=/usr/libexec/myosc/unlock-pool-members
 
 [Install]
 WantedBy=initrd.target initrd-switch-root.target

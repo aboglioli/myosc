@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# Opens the other disks of the btrfs pool that holds /var and /etc, then waits until the pool is complete.
+#
+# A pool member is a LUKS container labelled data-<number> (cryptsetup --label), on any attached disk. It is
+# opened as /dev/mapper/data-<number>-<luks uuid prefix>: the label only marks membership, the UUID keeps the
+# mapper names unique, so two disks carrying the same label (a clone, a foreign disk) never contend for one name
+# and a failure on one cannot hide the other. A container already backing a mapping is never opened twice.
+# Nothing is configured: the initrd is built once and cannot carry a crypttab, and the host's /etc lives on the
+# pool this script assembles. Each container is tried with the bootstrap key, then the TPM2 slot, and what
+# remains is opened with one passphrase or recovery key typed at the console, asked once for all of them.
+# A container that opens but holds another btrfs filesystem is closed again: only members of this pool stay.
+#
+# Environment: WAIT_SECONDS (default 120), PASSPHRASE_ATTEMPTS (default 3), BOOTSTRAP_KEY,
+#              CRYPTSETUP_ATTACH, ASK_PASSWORD (tool paths, for tests), SYS_BLOCK (sysfs block dir), MAPPER_DIR
+
+set -uo pipefail
+
+readonly WAIT_SECONDS=${WAIT_SECONDS:-120}
+readonly PASSPHRASE_ATTEMPTS=${PASSPHRASE_ATTEMPTS:-3}
+readonly BOOTSTRAP_KEY=${BOOTSTRAP_KEY:-/usr/share/myosc/keys/data.key}
+readonly CRYPTSETUP_ATTACH=${CRYPTSETUP_ATTACH:-/usr/lib/systemd/systemd-cryptsetup}
+readonly ASK_PASSWORD=${ASK_PASSWORD:-systemd-ask-password}
+readonly SYS_BLOCK=${SYS_BLOCK:-/sys/class/block}
+readonly MAPPER_DIR=${MAPPER_DIR:-/dev/mapper}
+readonly PRIMARY=$MAPPER_DIR/data
+
+declare -A abandoned=()
+declare -a locked=()
+passphrase=
+passphrase_attempts_left=$PASSPHRASE_ATTEMPTS
+
+say() {
+    echo "myosc: $*"
+}
+
+is_in_use() {
+    local holders=("$SYS_BLOCK/${1##*/}"/holders/*)
+    [ -e "${holders[0]}" ]
+}
+
+# candidates: "<device> <name>" for every LUKS container labelled data-N that is not open yet.
+candidates() {
+    local line device label uuid name
+    while IFS= read -r line; do
+        [[ $line =~ ^(/dev/[^\ ]+)\ crypto_LUKS\ (data-[0-9]+)\ ([0-9a-fA-F-]+)$ ]] || continue
+        device=${BASH_REMATCH[1]} label=${BASH_REMATCH[2]} uuid=${BASH_REMATCH[3]}
+        name="$label-${uuid:0:8}"
+        [ ! -e "$MAPPER_DIR/$name" ] || continue
+        [ -z "${abandoned[$name]:-}" ] || continue
+        ! is_in_use "$device" || continue
+        echo "$device $name"
+    done < <(lsblk --raw --noheadings --paths --output PATH,FSTYPE,LABEL,UUID 2> /dev/null)
+}
+
+pool_uuid() {
+    lsblk --raw --noheadings --output UUID "$1" 2> /dev/null | head -n1
+}
+
+try_key_then_tpm() {
+    local device=$1 name=$2
+    if [ -r "$BOOTSTRAP_KEY" ] && "$CRYPTSETUP_ATTACH" attach "$name" "$device" "$BOOTSTRAP_KEY" luks,discard > /dev/null 2>&1; then
+        say "$name opened with the bootstrap key"
+        return 0
+    fi
+    if "$CRYPTSETUP_ATTACH" attach "$name" "$device" - luks,discard,tpm2-device=auto,headless=yes > /dev/null 2>&1; then
+        say "$name opened through the TPM2 slot"
+        return 0
+    fi
+    return 1
+}
+
+try_passphrase() {
+    local device=$1 name=$2
+    printf '%s' "$passphrase" | cryptsetup open --type luks --allow-discards --key-file=- "$device" "$name" > /dev/null 2>&1
+}
+
+ask_passphrase() {
+    [ "$passphrase_attempts_left" -gt 0 ] || return 1
+    passphrase_attempts_left=$((passphrase_attempts_left - 1))
+    passphrase=$("$ASK_PASSWORD" --timeout=0 "Passphrase or recovery key for the data pool disks: ${locked[*]##* }") || return 1
+    [ -n "$passphrase" ]
+}
+
+open_with_passphrase() {
+    local entry device name still_locked=()
+    for entry in "${locked[@]}"; do
+        read -r device name <<< "$entry"
+        if try_passphrase "$device" "$name"; then
+            say "$name opened with the passphrase"
+        else
+            still_locked+=("$entry")
+        fi
+    done
+    locked=("${still_locked[@]}")
+}
+
+keep_only_pool_members() {
+    local name=$1 uuid expected
+    udevadm settle
+    expected=$(pool_uuid "$PRIMARY")
+    uuid=$(pool_uuid "$MAPPER_DIR/$name")
+    [ -n "$uuid" ] && [ "$uuid" != "$expected" ] || return 0
+    say "$name holds another filesystem ($uuid), not this pool ($expected): closing it"
+    cryptsetup close "$name" || true
+    abandoned[$name]=1
+}
+
+open_new_candidates() {
+    local device name opened=()
+    locked=()
+    while read -r device name; do
+        [ -n "$device" ] || continue
+        if try_key_then_tpm "$device" "$name"; then
+            opened+=("$name")
+        else
+            locked+=("$device $name")
+        fi
+    done < <(candidates)
+
+    if [ "${#locked[@]}" -gt 0 ]; then
+        if [ -n "$passphrase" ]; then
+            open_with_passphrase
+        fi
+        while [ "${#locked[@]}" -gt 0 ] && ask_passphrase; do
+            open_with_passphrase
+        done
+        for name in "${locked[@]##* }"; do
+            say "$name could not be opened; it is skipped"
+            abandoned[$name]=1
+        done
+    fi
+
+    for name in "${opened[@]}"; do
+        keep_only_pool_members "$name"
+    done
+    udevadm settle
+    btrfs device scan > /dev/null 2>&1 || true
+}
+
+main() {
+    local waited=0
+    [ -b "$PRIMARY" ] || [ -e "$PRIMARY" ] || { say "$PRIMARY is not open: unlock the booted disk's data partition first"; exit 1; }
+
+    while true; do
+        open_new_candidates
+        if btrfs device ready "$PRIMARY" > /dev/null 2>&1; then
+            return 0
+        fi
+        if [ "$waited" -ge "$WAIT_SECONDS" ]; then
+            say "the btrfs pool is incomplete after ${WAIT_SECONDS}s: a member disk is missing or could not be opened"
+            exit 1
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+}
+
+main "$@"
