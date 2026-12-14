@@ -1,0 +1,3 @@
+#!/bin/sh
+[ "$1" = post ] || exit 0
+exec /usr/bin/systemctl start --no-block myosc-power-tune.service

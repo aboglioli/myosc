@@ -24,7 +24,17 @@ security-check: _root
     else
         ok "bootstrap key no longer unlocks the data partition"
     fi
-    [ "$(passwd -S root | cut -d' ' -f2)" = L ] && ok "root is locked" || bad "root has a password: lock it with 'passwd -l root'"
+    case "$(passwd -S root | cut -d' ' -f2)" in
+        L|LK) ok "root is locked" ;;
+        NP) bad "root has an empty password" ;;
+        *) bad "root has a password: lock it with 'myosc root-lock'" ;;
+    esac
+    if [ -e /efi/keys/data.key ]; then bad "the bootstrap key is on the unencrypted ESP: rm -f /efi/keys/data.key"; else ok "no bootstrap key on the ESP"; fi
+    if authselect check >/dev/null 2>&1; then ok "authselect configuration valid"; else bad "authselect check failed"; fi
+    failed=$(systemctl --failed --no-legend --plain | cut -d' ' -f1 | tr '\n' ' ')
+    [ -z "$failed" ] && ok "no failed units" || bad "failed units: $failed"
+    errors=$(btrfs device stats /var 2>/dev/null | awk '$NF != 0')
+    [ -z "$errors" ] && ok "btrfs device stats are clean" || bad "btrfs device errors: $errors"
     exit $status
 
 [group('security')]

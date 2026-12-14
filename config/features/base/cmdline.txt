@@ -18,7 +18,6 @@ mitigations=auto
 selinux=1
 enforcing=1
 audit=0
-systemd.unified_cgroup_hierarchy=1
 rd.systemd.show_status=true
 systemd.show_status=true
 loglevel=4

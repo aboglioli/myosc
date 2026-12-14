@@ -1,0 +1,17 @@
+# Mount points default to /, which is the read-only root here. /var is the data pool and the
+# other subvolumes share its filesystem. No timer is enabled by the image.
+BTRFS_LOG_OUTPUT="stdout"
+BTRFS_DEFRAG_PATHS=""
+BTRFS_DEFRAG_PERIOD="none"
+BTRFS_DEFRAG_MIN_SIZE="+1M"
+BTRFS_BALANCE_MOUNTPOINTS="/var"
+BTRFS_BALANCE_PERIOD="none"
+BTRFS_BALANCE_DUSAGE="5 10"
+BTRFS_BALANCE_MUSAGE="5"
+BTRFS_SCRUB_MOUNTPOINTS="/var"
+BTRFS_SCRUB_PERIOD="monthly"
+BTRFS_SCRUB_PRIORITY="idle"
+BTRFS_SCRUB_READ_ONLY="false"
+BTRFS_TRIM_PERIOD="none"
+BTRFS_TRIM_MOUNTPOINTS="/var"
+BTRFS_ALLOW_CONCURRENCY="false"

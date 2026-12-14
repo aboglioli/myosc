@@ -11,7 +11,7 @@
 # Environment (all optional):
 #   MYOSC_VERSION        image version, default: today's date plus .01
 #   SOURCE_DATE_EPOCH   timestamp baked into the artifacts, default: time of the last commit
-#   FEATURES            features from config/features to include besides base, default: DEFAULT_FEATURES in config/image.conf
+#   FEATURES            features from config/features to include besides base, default: DEFAULT_FEATURES in config/image.conf; set it empty for base only
 #   BUILD_MODE          release (default): best compression; dev: fast to build, larger artifacts
 #   EXTRA_CMDLINE       kernel arguments appended to the UKI command line, e.g. "console=ttyS0"
 
@@ -27,7 +27,7 @@ readonly KEYS_DIR=keys
 readonly OUTPUT_DIR=out
 readonly VERSION=${MYOSC_VERSION:-$(date -u +%Y.%m.%d).01}
 readonly SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date -u +%s)}
-readonly FEATURES=${FEATURES:-$DEFAULT_FEATURES}
+readonly FEATURES=${FEATURES-$DEFAULT_FEATURES}
 readonly EXTRA_CMDLINE=${EXTRA_CMDLINE:-}
 readonly BUILD_MODE=${BUILD_MODE:-release}
 

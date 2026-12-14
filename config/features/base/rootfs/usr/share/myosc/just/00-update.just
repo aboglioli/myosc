@@ -33,6 +33,23 @@ rollback: _root
     echo "Next boot runs $(basename "$previous")."
 
 [group('update')]
+boot-sync: _root
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$(uname -m)" in
+        x86_64) loader=systemd-bootx64.efi removable=BOOTX64.EFI ;;
+        aarch64) loader=systemd-bootaa64.efi removable=BOOTAA64.EFI ;;
+        *) echo "unsupported architecture $(uname -m)" >&2; exit 1 ;;
+    esac
+    signed=/usr/lib/myosc/boot/$loader
+    for target in "/efi/EFI/systemd/$loader" "/efi/EFI/BOOT/$removable"; do
+        cmp -s "$signed" "$target" && continue
+        install -D -m 0644 "$signed" "$target.new"
+        mv "$target.new" "$target"
+        echo "updated $target"
+    done
+
+[group('update')]
 vacuum: _root
     {{sysupdate}} --verify=no vacuum
 

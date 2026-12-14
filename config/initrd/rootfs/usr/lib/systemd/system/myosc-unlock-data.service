@@ -15,7 +15,10 @@ TimeoutSec=infinity
 StandardOutput=journal+console
 StandardError=journal+console
 ExecStartPre=/usr/bin/udevadm wait --timeout=120 /dev/disk/by-partlabel/data
-ExecStart=/usr/lib/systemd/systemd-cryptsetup attach data /dev/disk/by-partlabel/data /usr/share/myosc/keys/data.key luks,discard
+ExecStart=/usr/bin/bash -c 'device=/dev/disk/by-partlabel/data; \
+    /usr/lib/systemd/systemd-cryptsetup attach data "$device" /usr/share/myosc/keys/data.key luks,discard \
+    || /usr/lib/systemd/systemd-cryptsetup attach data "$device" - luks,discard,tpm2-device=auto'
+
 
 [Install]
 WantedBy=initrd.target initrd-switch-root.target

@@ -1,11 +1,22 @@
 [Unit]
-Description=Apply the battery or AC power policy
+Description=Apply the AC or battery power policy
+Documentation=file:///usr/libexec/myosc/power-tune
+# Laptop-only: with no BAT* the unit is skipped, not failed.
 ConditionPathExistsGlob=/sys/class/power_supply/BAT*
-After=power-profiles-daemon.service
+# No default deps, so WantedBy=multi-user.target does not order the target
+# after this unit: the power-profiles-daemon unit is After=multi-user.target, and that
+# implicit Before= closed an ordering cycle that dropped this job every boot.
+DefaultDependencies=no
+After=basic.target power-profiles-daemon.service
+Conflicts=shutdown.target
+Before=shutdown.target
+# Wants=, not Requires=: power-profiles-daemon comes with the desktop feature.
 Wants=power-profiles-daemon.service
 
 [Service]
 Type=oneshot
+# Re-runs on every AC transition, so it must not latch.
+RemainAfterExit=no
 ExecStart=/usr/libexec/myosc/power-tune
 
 [Install]
