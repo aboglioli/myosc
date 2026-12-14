@@ -28,6 +28,11 @@ assert_equal "name=second demo" "$(cat "$WORK/root/file")" "later overlay wins"
 # shellcheck source=scripts/lib/build-profile.sh
 source scripts/lib/build-profile.sh
 assert_equal "-zzstd,level=1" "$(BUILD_MODE=dev erofs_compression)" "dev compression"
-assert_equal "-zzstd,level=19" "$(BUILD_MODE=release erofs_compression)" "release compression"
+assert_equal "-zzstd,level=3" "$(BUILD_MODE=release erofs_compression)" "release compression"
+assert_equal "-zzstd,level=12" "$(BUILD_MODE=release EROFS_ZSTD_LEVEL=12 erofs_compression)" "erofs level override"
+assert_equal "7" "$(INITRD_ZSTD_LEVEL=7 initrd_zstd_level)" "initrd level override"
+assert_equal "3" "$(release_zstd_level)" "release asset level"
+assert_equal "" "$(EROFS_ZSTD_LEVEL=30 erofs_compression 2>/dev/null || true)" "level above 22 fails"
+assert_equal "" "$(EROFS_ZSTD_LEVEL=fast erofs_compression 2>/dev/null || true)" "non numeric level fails"
 assert_equal "" "$(BUILD_MODE=bogus erofs_compression 2>/dev/null || true)" "unknown mode fails"
 echo "overlay: ok"

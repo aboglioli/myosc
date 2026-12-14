@@ -84,7 +84,8 @@ RUN /scripts/configure-rootfs.sh /rootfs \
 FROM toolbox AS initrd
 ARG SOURCE_DATE_EPOCH=0
 ARG BUILD_MODE=release
-ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} BUILD_MODE=${BUILD_MODE}
+ARG INITRD_ZSTD_LEVEL=
+ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} BUILD_MODE=${BUILD_MODE} INITRD_ZSTD_LEVEL=${INITRD_ZSTD_LEVEL}
 
 COPY scripts/install-packages.sh /scripts/
 COPY config/initrd/packages.txt /config/initrd-packages.txt
@@ -111,7 +112,8 @@ FROM toolbox AS sealed-root
 ARG VERSION=dev
 ARG SOURCE_DATE_EPOCH=0
 ARG BUILD_MODE=release
-ENV VERSION=${VERSION} SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} BUILD_MODE=${BUILD_MODE}
+ARG EROFS_ZSTD_LEVEL=
+ENV VERSION=${VERSION} SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} BUILD_MODE=${BUILD_MODE} EROFS_ZSTD_LEVEL=${EROFS_ZSTD_LEVEL}
 
 COPY scripts/seal-root.sh scripts/sign-root-hash.sh /scripts/
 RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \

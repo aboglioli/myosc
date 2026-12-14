@@ -11,6 +11,8 @@ set -euo pipefail
 LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
 IMAGE_CONFIG=$(realpath "$LIB_DIR/../../config/image.conf")
 
+# shellcheck source=lib/build-profile.sh
+source "$LIB_DIR/build-profile.sh"
 # shellcheck source=lib/image-identity.sh
 source "$LIB_DIR/image-identity.sh"
 # shellcheck source=lib/partition-uuid.sh
@@ -20,7 +22,7 @@ readonly PART_SIZE=1900M
 readonly PART_LIMIT_BYTES=$((2000 * 1024 * 1024))
 
 compress() {
-    zstd --quiet --force -19 --threads=0 -o "$2" "$1"
+    zstd --quiet --force "-$(release_zstd_level)" --threads=0 -o "$2" "$1"
 }
 
 stage_disk_image() {
