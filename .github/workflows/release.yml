@@ -26,7 +26,7 @@ jobs:
     permissions:
       contents: write
     env:
-      IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/') }}
+      IS_RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -39,7 +39,7 @@ jobs:
           git checkout --detach FETCH_HEAD
 
       - name: Install just
-        uses: extractions/setup-just@v3
+        uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
 
       - name: Check
         run: just check
@@ -47,6 +47,7 @@ jobs:
       - name: Resolve the version
         run: |
           if [ "$IS_RELEASE" = true ]; then
+            ( source scripts/lib/version.sh && validate_version "$GITHUB_REF_NAME" )
             echo "MYOSC_VERSION=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
           else
             echo "MYOSC_VERSION=$(date -u +%Y.%m.%d).00" >> "$GITHUB_ENV"
@@ -71,7 +72,8 @@ jobs:
         run: |
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
-          sudo --preserve-env=MYOSC_VERSION,SOURCE_DATE_EPOCH ./build.sh image
+          if [ "$IS_RELEASE" = true ]; then export MYOSC_REQUIRE_KEYS=1; fi
+          sudo --preserve-env=MYOSC_VERSION,SOURCE_DATE_EPOCH,MYOSC_REQUIRE_KEYS ./build.sh image
 
       - name: Stage the release files
         run: |
@@ -82,12 +84,21 @@ jobs:
       - name: Publish the release
         if: env.IS_RELEASE == 'true'
         run: |
+          set -euo pipefail
+          tag=$GITHUB_REF_NAME
           prerelease=false
-          case $GITHUB_REF_NAME in *-*) prerelease=true ;; esac
-          gh release create "$GITHUB_REF_NAME" release/* --title "$GITHUB_REF_NAME" --notes "" \
-            --draft --prerelease="$prerelease"
-          latest=false
-          newest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName' \
-            | { cat; echo "$GITHUB_REF_NAME"; } | sort -V | tail -n 1)
-          if [ "$prerelease" = false ] && [ "$newest" = "$GITHUB_REF_NAME" ]; then latest=true; fi
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest="$latest"
+          if ( source scripts/lib/version.sh && is_prerelease_version "$tag" ); then prerelease=true; fi
+
+          gh release create "$tag" release/* --title "$tag" --notes "" --draft --prerelease="$prerelease"
+
+          remote=$(gh release view "$tag" --json assets --jq '.assets[] | "\(.name) \(.size)"' | sort)
+          local_files=$(cd release && for file in *; do echo "$file $(stat -c %s "$file")"; done | sort)
+          if [ "$remote" != "$local_files" ]; then
+            echo "The uploaded assets differ from the staged files; the draft stays unpublished" >&2
+            diff <(echo "$local_files") <(echo "$remote") >&2 || true
+            exit 1
+          fi
+
+          gh release edit "$tag" --draft=false --latest=false
+          newest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName' | sort -V | tail -n 1)
+          if [ -n "$newest" ]; then gh release edit "$newest" --latest; fi
