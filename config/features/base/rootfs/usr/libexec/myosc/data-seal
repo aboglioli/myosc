@@ -71,7 +71,7 @@ recovery_key() {
 main() {
     local device slot key
     [ "$(id -u)" -eq 0 ] || die "run this with sudo"
-    [ -t 0 ] && [ -t 2 ] || die "run this in a terminal: it shows a recovery key that must be written down"
+    if [ ! -t 0 ] || [ ! -t 2 ]; then die "run this in a terminal: it shows a recovery key that must be written down"; fi
     device=$("$(dirname "$0")/data-device")
     slot=$(bootstrap_slot "$device")
     if [ -z "$slot" ]; then

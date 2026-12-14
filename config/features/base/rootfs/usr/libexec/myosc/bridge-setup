@@ -95,7 +95,7 @@ copy_ip_settings() {
     [ -n "$from" ] || return 0
     for field in ipv4.method ipv4.addresses ipv4.gateway ipv4.dns ipv4.dns-search ipv4.routes ipv4.route-metric ipv6.method ipv6.addresses ipv6.gateway ipv6.dns; do
         value=$(nmcli --get-values "$field" connection show "$from" 2> /dev/null | paste -sd, -) || continue
-        [ -n "$value" ] && [ "$value" != "--" ] || continue
+        if [ -z "$value" ] || [ "$value" = "--" ]; then continue; fi
         nmcli connection modify "$to" "$field" "$value"
     done
 }
