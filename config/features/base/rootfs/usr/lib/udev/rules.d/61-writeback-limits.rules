@@ -7,6 +7,7 @@ ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd[a-z]
     ATTR{bdi/strict_limit}="1", ATTR{bdi/max_bytes}="268435456"
 ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="mmcblk[0-9]*", \
     ATTR{bdi/strict_limit}="1", ATTR{bdi/max_bytes}="268435456"
-# Keep last: USB disks also match the rules above, and ejecting them should finish quickly.
-ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_BUS}=="usb", \
+# Keep last: removable USB sticks also match the rules above, and ejecting them should finish quickly.
+# Fixed USB disks, such as external SSDs, keep the global limit.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_BUS}=="usb", ATTR{removable}=="1", \
     ATTR{bdi/strict_limit}="1", ATTR{bdi/max_bytes}="16777216"
