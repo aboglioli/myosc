@@ -62,7 +62,7 @@ usage() {
 create_boot_key() {
     [ -f "$KEYS_DIR/boot.key" ] && return
     openssl req -newkey rsa:4096 -keyout "$KEYS_DIR/boot.key" -out "$KEYS_DIR/boot.crt" \
-        -x509 -sha384 -days 1825 -nodes -subj "/CN=$IMAGE_NAME Boot/O=$IMAGE_NAME/" \
+        -x509 -sha384 -days 1825 -nodes -subj "/CN=$IMAGE_NAME Boot/O=$IMAGE_NAME/OU=Secure Boot signing" \
         -addext "extendedKeyUsage=1.3.6.1.5.5.7.3.3,1.3.6.1.4.1.311.10.3.6"
 }
 
