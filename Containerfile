@@ -82,9 +82,10 @@ COPY scripts/sign-boot-loader.sh /scripts/
 RUN --mount=type=secret,id=boot.key --mount=type=secret,id=boot.crt \
     /scripts/sign-boot-loader.sh /rootfs
 
-COPY scripts/configure-rootfs.sh scripts/snapshot-factory-etc.sh /scripts/
+COPY scripts/configure-rootfs.sh scripts/snapshot-factory-etc.sh scripts/check-rootfs.sh /scripts/
 RUN /scripts/configure-rootfs.sh /rootfs \
-    && /scripts/snapshot-factory-etc.sh /rootfs
+    && /scripts/snapshot-factory-etc.sh /rootfs \
+    && /scripts/check-rootfs.sh /rootfs
 
 
 FROM toolbox AS initrd

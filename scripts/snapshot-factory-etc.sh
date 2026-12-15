@@ -28,6 +28,16 @@ make_escaping_symlinks_absolute() {
     done < <(find "$root/$FACTORY_ETC" -xtype l -print0)
 }
 
+# Backups and lock files that the account tools leave behind, and the key a package generates when it is installed:
+# every host would otherwise start with the same secret, published with the release.
+remove_install_leftovers() {
+    local root=$1 name
+    for name in passwd- shadow- group- gshadow- subuid- subgid- .pwd.lock brlapi.key; do
+        rm -f "${root:?}/$FACTORY_ETC/$name"
+    done
+    rm -rf "${root:?}/usr/lib/sysimage/libdnf5"
+}
+
 empty_etc() {
     local root=$1
     find "$root/etc" -mindepth 1 -delete
@@ -42,6 +52,7 @@ main() {
     local root=$1
     copy_etc_to_factory "$root"
     make_escaping_symlinks_absolute "$root"
+    remove_install_leftovers "$root"
     empty_etc "$root"
     empty_volatile_directories "$root"
 }
