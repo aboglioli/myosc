@@ -116,6 +116,27 @@ placeholder means adding it to `apply-overlay.sh` and to `KNOWN_PLACEHOLDERS` in
   pins the hash on the command line of the signed UKI. `stage-release.sh` re-checks that the UKI pins the root hash it
   is about to publish. It reads the UKI's `.cmdline` with `scripts/uki-cmdline.py`, not `objcopy`: `objcopy` exits 1 on a
   real PE when its output is `/dev/null`. Tests that need a UKI must build a PE (`objcopy -O pei-x86-64`), never an ELF.
+- **Root hygiene.** `snapshot-factory-etc.sh` moves `/etc` to `/usr/share/factory/etc`, drops what the installation
+  leaves there (account-tool backups, `.pwd.lock`, the `brlapi.key` that its package generates at install time, the
+  dnf5 state) and empties `/var`, `/tmp`, `/run`, `/dev`, `/proc` and `/sys`. `check-rootfs.sh` runs right after it
+  and fails the build if any of that is back, or if a private key, an ssh host key or a machine id was baked in: a
+  secret generated at build time would be the same on every host and is published with the release. When a new
+  package generates a secret at install time, remove it in `snapshot-factory-etc.sh` and add it to the check.
+- **`/var` starts empty.** The data partition is created empty, so every path a package ships under `/var` is gone on
+  the first boot. Most services create their own state (`StateDirectory=`); the ones that cannot (a confined daemon, a
+  non-root owner, a label that differs from the parent) need a `d` line in a tmpfiles.d file of their feature, as
+  `virt` does for libvirt and swtpm. To find candidates in a built root:
+  `rpm --root <root> -qa --dump | awk '$1 ~ /^\/var\// && ($6 != "root" || $7 != "root")'`, then replay
+  `systemd-tmpfiles --root <root> --create` and see what is still missing. The SELinux policy store
+  (`/var/lib/selinux`) is among the wiped paths on purpose: the policy loads from the compiled copy in
+  `/etc/selinux`, so `semodule`, `semanage` and `setsebool -P` do not work at run time, and a policy copied into an
+  `/etc` upper layer would otherwise shadow the policy of every later image.
+- **Size.** A release file must stay under 2000 MiB, and the root cannot be split like the install disk image
+  (sysupdate downloads it as one file). The `workstation` root is about 1.9 GiB after the release recompression, so
+  a package added to a variant is a decision about that headroom: measure with
+  `BUILD_MODE=release VARIANT=<name> ./build.sh sealed-root` and read `root.erofs` in the stage image. The NVIDIA
+  userspace (about 1.1 GB installed), the firmware set and the compilers are the largest parts. `nvidia-gpu-firmware`
+  is left out because it only serves nouveau and nova_core, which the command line blacklists.
 - **Manifest.** The `image` stage writes `build-manifest.json` (revision, variant, features, kernel, every package,
   repository hashes, key fingerprints). It travels with every release.
 - **Compression.** erofs, initrd and release files default to zstd level 3: higher levels cost many times the build
