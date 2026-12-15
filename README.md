@@ -305,7 +305,14 @@ Run on any new hardware model before relying on it, and keep the output with the
 - The microcode archive in the UKI matches the CPU vendor (`dmesg | grep microcode`), and `myosc hardware` shows the
   expected GPU, network and audio devices.
 - `myosc update` from the previous release reaches `boot-complete.target` and `myosc rollback` returns to it.
-- Laptops: suspend and resume work, and on hybrid graphics the discrete GPU reaches runtime suspend when idle.
+- Laptops: suspend and resume work. `myosc power` shows the `power-saver` profile on battery and `balanced` on AC, and
+  it flips within a second of plugging or unplugging the charger; the CPU frequency ceiling follows
+  (`cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq`).
+- Hybrid graphics: once idle, the discrete GPU must report `Runtime D3 status: Enabled (fine-grained)` and `Video Memory: Off`
+  in `/proc/driver/nvidia/gpus/*/power`, and `/sys/bus/pci/devices/<address>/power/runtime_status` must read `suspended`.
+  GPUs older than Turing, which use `legacy-nvidia`, may not offer fine-grained mode: verify that on the hardware
+  before treating it as a regression. A browser or monitoring widget that polls `nvidia-smi` keeps it awake too: check `runtime_status` with the desktop running before
+  blaming the driver.
 - Servers: the bridge comes up (`myosc bridge-create`), and virtualization and containers start a workload.
 
 x86-64 is the only tested architecture. The kernel, firmware and the early microcode archive are the Fedora packages

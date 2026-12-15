@@ -1,1 +1,4 @@
-SUBSYSTEM=="power_supply", ATTR{type}=="Mains", TAG+="systemd", ENV{SYSTEMD_WANTS}+="myosc-power-tune.service"
+# Re-apply the power policy when the AC adapter is plugged or unplugged. Mains only: the battery emits a change event
+# per capacity tick. SYSTEMD_WANTS would only start the unit when the device appears, never on a later change, so the
+# unit is started explicitly, and through systemctl because udev kills slow RUN+= children.
+SUBSYSTEM=="power_supply", ACTION=="change", ATTR{type}=="Mains", RUN+="/usr/bin/systemctl start --no-block myosc-power-tune.service"
