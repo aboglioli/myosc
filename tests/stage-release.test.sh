@@ -23,8 +23,10 @@ make_artifacts() {
     echo der > "$ARTIFACTS/boot.der"
     echo "{}" > "$ARTIFACTS/build-manifest.json"
     printf 'quiet roothash=%s' "$hash" > "$WORK/cmdline"
-    cp /bin/true "$WORK/uki"
-    objcopy --add-section ".cmdline=$WORK/cmdline" "$WORK/uki" "$ARTIFACTS/myosc-laptop-nvidia_${VERSION}_x86-64.efi"
+    cp /bin/true "$WORK/elf"
+    objcopy -O pei-x86-64 "$WORK/elf" "$WORK/pe"
+    objcopy --add-section ".cmdline=$WORK/cmdline" "$WORK/pe" "$ARTIFACTS/myosc-laptop-nvidia_${VERSION}_x86-64.efi"
+    head -c 6000 /dev/urandom >> "$ARTIFACTS/myosc-laptop-nvidia_${VERSION}_x86-64.efi"
 }
 
 assert_fails() {

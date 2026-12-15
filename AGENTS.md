@@ -114,7 +114,8 @@ placeholder means adding it to `apply-overlay.sh` and to `KNOWN_PLACEHOLDERS` in
   Write initrd scripts in bash builtins.
 - **Seal.** `seal-root.sh` makes the erofs and verity tree; `sign-root-hash.sh` signs the root hash; `build-uki.sh`
   pins the hash on the command line of the signed UKI. `stage-release.sh` re-checks that the UKI pins the root hash it
-  is about to publish.
+  is about to publish. It reads the UKI's `.cmdline` with `scripts/uki-cmdline.py`, not `objcopy`: `objcopy` exits 1 on a
+  real PE when its output is `/dev/null`. Tests that need a UKI must build a PE (`objcopy -O pei-x86-64`), never an ELF.
 - **Manifest.** The `image` stage writes `build-manifest.json` (revision, variant, features, kernel, every package,
   repository hashes, key fingerprints). It travels with every release.
 - **Compression.** erofs, initrd and release files default to zstd level 3: higher levels cost many times the build

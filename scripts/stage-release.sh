@@ -47,11 +47,9 @@ require_artifacts() {
 
 require_uki_pins_root_hash() {
     local uki=$1 root_hash=$2 command_line
-    command_line=$(mktemp)
-    objcopy --dump-section ".cmdline=$command_line" "$uki" /dev/null 2> /dev/null || { rm -f "$command_line"; die "Cannot read the command line of $uki" || return 1; }
-    grep --quiet --fixed-strings "roothash=$root_hash" "$command_line" \
-        || { rm -f "$command_line"; die "$uki does not pin root hash $root_hash: the artifacts come from different builds" || return 1; }
-    rm -f "$command_line"
+    command_line=$(python3 -I "$SCRIPT_DIR/uki-cmdline.py" "$uki") || die "Cannot read the command line of $uki" || return 1
+    grep --quiet --fixed-strings "roothash=$root_hash" <<< "$command_line" \
+        || die "$uki does not pin root hash $root_hash: the artifacts come from different builds" || return 1
 }
 
 stage_disk_image() {
