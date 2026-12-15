@@ -115,7 +115,7 @@ hardware model, so treat a new machine as untested until the checks in "Qualifyi
 
 ## Features
 
-The image is `base` plus the features in `FEATURES`: `firmware`, `power` (battery policy and power profiles), `devel`, `containers` (podman, Incus,
+The image is `base` plus the features in `FEATURES`: `firmware`, `power` (battery policy and power profiles), `devel`, `containers` (podman,
 distrobox), `virt` (QEMU/KVM, libvirt, swtpm), `nvidia` or `nvidia-legacy`, and `desktop`. A feature is a directory in
 `config/features/`; see the README there for what it may hold.
 

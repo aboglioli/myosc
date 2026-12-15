@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# LAN bridge management. Guests attached to the bridge — libvirt, podman,
-# incus — are peers on the physical LAN. Lives in the base image because a
+# LAN bridge management. Guests attached to the bridge — libvirt and podman —
+# are peers on the physical LAN. Lives in the base image because a
 # containers-only host wants the same link. Idempotent.
 
 set -euo pipefail

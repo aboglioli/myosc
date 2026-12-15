@@ -1,4 +1,5 @@
-# Containers: rootless podman and system containers with Incus.
+# Containers: rootless podman, distrobox, and the tools to build and move images. System containers run as podman
+# quadlets; machinectl and systemd-nspawn come from systemd-container in the base.
 podman
 skopeo
 buildah
@@ -8,5 +9,3 @@ aardvark-dns
 passt
 passt-selinux
 distrobox
-incus
-incus-tools

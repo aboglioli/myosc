@@ -4,7 +4,7 @@ user-create $name: _root
     set -euo pipefail
     /usr/libexec/myosc/user-guard name-valid "$name"
     groups=wheel
-    for group in video render input kvm libvirt incus-admin; do
+    for group in video render input kvm libvirt; do
         getent group "$group" > /dev/null && groups+=",$group"
     done
     useradd --create-home --groups "$groups" "$name"
