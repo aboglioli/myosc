@@ -1,0 +1,12 @@
+# NVIDIA driver for GPUs that the current driver dropped (Maxwell, Pascal and Volta, such as the GeForce GTX 10
+# series): the 580 branch RPM Fusion keeps as the -580xx packages, with the proprietary kernel module. The module is
+# built by kernel-module.sh and installed as a local package; xorg-x11-drv-nvidia-580xx pulls it in. Never combine
+# this feature with nvidia: the two driver branches conflict.
+xorg-x11-drv-nvidia-580xx
+xorg-x11-drv-nvidia-580xx-libs
+xorg-x11-drv-nvidia-580xx-cuda
+xorg-x11-drv-nvidia-580xx-power
+nvidia-modprobe
+libva-nvidia-driver
+egl-wayland
+nvidia-container-toolkit
