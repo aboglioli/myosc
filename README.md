@@ -124,6 +124,14 @@ first network connection) for applications; foot is the terminal and browsers co
 that RPM Fusion's full ffmpeg really replaced Fedora's, since the browser's H.264 support depends on it.
 With a display manager installed the default boot target is `graphical.target`.
 
+The `homebrew` feature does not install Homebrew into the image: the image is read-only and the prefix has to belong
+to a user. After creating your user, log in as that user and run `sudo myosc homebrew`. It clones Homebrew into
+`/home/linuxbrew/.linuxbrew` (the prefix its bottles are built for), then installs the tools listed in
+`/usr/share/myosc/Brewfile` once and drops every download, old version and orphaned dependency afterwards. The command
+can be run again: it skips what is done and retries what failed, and a tool you remove later stays removed. The prefix
+has one owner per host. Newer Brewfile entries arrive with `brew bundle install --file /usr/share/myosc/Brewfile`.
+Compilers and runtimes belong to `mise` or the `devel` feature, not to Homebrew.
+
 The `nvidia` feature uses the open kernel modules (Turing and newer GPUs); `nvidia-legacy` uses the proprietary 580
 branch that RPM Fusion keeps as the `-580xx` packages (Maxwell, Pascal and Volta; older Kepler and Fermi GPUs are not
 covered). Each `kernel-module.sh` rebuilds the module from RPM Fusion's source for the exact kernel the root installs,

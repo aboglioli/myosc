@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Installs Homebrew for one user, then the tools in the Brewfile, and leaves nothing behind that takes disk space.
+#
+# The prefix is /home/linuxbrew/.linuxbrew, the only one Homebrew's bottles are built for; anywhere else most formulae
+# compile from source. It lives under /home, so it persists, and it belongs to a single user: brew refuses to run as
+# root, and a second owner would need write access to the first one's files.
+#
+# Homebrew's documented git-clone install rather than install.sh, which would be an unpinned script fetched at run
+# time. bin/brew is created last, so a failed attempt leaves no link and starts over from scratch. The tools have their
+# own marker, written only when every formula installed, so a tool the user removed later stays removed.
+#
+# Usage: homebrew-setup <user>
+
+set -euo pipefail
+
+readonly BREW_REPOSITORY=https://github.com/Homebrew/brew
+readonly PARENT=${HOMEBREW_PARENT:-/home/linuxbrew}
+readonly PREFIX=$PARENT/.linuxbrew
+readonly BREWFILE=${BREWFILE:-/usr/share/myosc/Brewfile}
+readonly BUNDLE_MARKER=${BUNDLE_MARKER:-/var/lib/myosc/homebrew-bundle.done}
+
+user=
+home=
+uid=
+gid=
+
+resolve_user() {
+    local entry
+    entry=$(getent passwd "$1") || { echo "homebrew-setup: no account named $1" >&2; exit 1; }
+    user=$1
+    uid=$(cut -d: -f3 <<< "$entry")
+    gid=$(cut -d: -f4 <<< "$entry")
+    home=$(cut -d: -f6 <<< "$entry")
+    [ "$uid" -ge 1000 ] || { echo "homebrew-setup: $user is not a regular user" >&2; exit 1; }
+}
+
+as_user() {
+    runuser -u "$user" -- env HOME="$home" HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 "$@"
+}
+
+refuse_foreign_prefix() {
+    [ -e "$PREFIX" ] || return 0
+    local owner
+    owner=$(stat --format=%U "$PREFIX")
+    [ "$owner" = "$user" ] || { echo "homebrew-setup: $PREFIX belongs to $owner; Homebrew has one owner per host" >&2; exit 1; }
+}
+
+drop_downloads() {
+    as_user "$PREFIX/bin/brew" autoremove
+    as_user "$PREFIX/bin/brew" cleanup --prune=all --scrub
+}
+
+install_homebrew() {
+    [ ! -x "$PREFIX/bin/brew" ] || return 0
+    local brew=$PREFIX/Homebrew/bin/brew
+
+    install -d -m 0755 "$PARENT" "$PREFIX"
+    chown "$uid:$gid" "$PARENT" "$PREFIX"
+    rm -rf "${PREFIX:?}/Homebrew"
+
+    as_user git clone --quiet "$BREW_REPOSITORY" "$PREFIX/Homebrew"
+    as_user "$brew" update --force --quiet
+    as_user mkdir -p "$PREFIX/bin"
+    as_user ln -sfn ../Homebrew/bin/brew "$PREFIX/bin/brew"
+    drop_downloads
+    echo "homebrew-setup: $(as_user "$PREFIX/bin/brew" --version | head -1) installed for $user"
+}
+
+install_bundle() {
+    [ ! -e "$BUNDLE_MARKER" ] || return 0
+    as_user "$PREFIX/bin/brew" bundle install --file "$BREWFILE"
+    drop_downloads
+    mkdir -p "$(dirname "$BUNDLE_MARKER")"
+    touch "$BUNDLE_MARKER"
+    echo "homebrew-setup: $BREWFILE installed for $user"
+}
+
+main() {
+    [ $# -eq 1 ] || { echo "usage: homebrew-setup <user>" >&2; exit 2; }
+    resolve_user "$1"
+    refuse_foreign_prefix
+    install_homebrew
+    install_bundle
+}
+
+main "$@"
