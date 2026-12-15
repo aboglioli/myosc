@@ -11,15 +11,16 @@ xdg-desktop-portal-gnome
 xdg-desktop-portal-gtk
 polkit
 gnome-keyring
-pinentry-qt
+pinentry-gnome3
 power-profiles-daemon
 
-# terminal, bar, launcher, notifications, lock screen, screenshots, clipboard, brightness
+# terminal, bar, launcher, notifications, lock screen, wallpaper, screenshots, clipboard, brightness
 foot
 waybar
 fuzzel
 dunst
 swaylock
+swaybg
 grim
 slurp
 wl-clipboard
