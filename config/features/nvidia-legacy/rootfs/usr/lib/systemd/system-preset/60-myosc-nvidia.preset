@@ -2,3 +2,6 @@ enable nvidia-cdi-refresh.path
 enable nvidia-suspend.service
 enable nvidia-resume.service
 enable nvidia-hibernate.service
+# Dynamic Boost raises and lowers the CPU frequency ceiling, which fights myosc-power-tune, and the service restarts
+# every ten seconds on a host without a supported GPU.
+disable nvidia-powerd.service
