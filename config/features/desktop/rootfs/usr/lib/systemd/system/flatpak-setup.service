@@ -1,3 +1,4 @@
+# Added when a graphical session is the default target; a headless host never contacts the remote.
 [Unit]
 Description=Add the Flathub remote to the system Flatpak installation
 After=network-online.target
@@ -11,4 +12,4 @@ Restart=on-failure
 RestartSec=30
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=graphical.target

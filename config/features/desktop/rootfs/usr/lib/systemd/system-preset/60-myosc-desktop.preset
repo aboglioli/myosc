@@ -1,3 +1,4 @@
 enable greetd.service
 enable bluetooth.service
 enable flatpak-setup.service
+enable myosc-gaming-tune.service
