@@ -64,7 +64,7 @@ justfile             developer recipes (build, stage, vm, install, check)
 scripts/             build steps; each documents its inputs, environment and usage at the top
 scripts/lib/         sourced libraries: features, image identity, kernel version, overlay, signing keys, build profile, version
 config/image.conf    image identity: name, architecture, Fedora release, release URL, DEFAULT_VARIANT
-config/variants/     named roles: the feature list of each (server, laptop, laptop-nvidia)
+config/variants/     named roles: the feature list of each (server, laptop)
 config/features/     one directory per capability; `base` is always included
 config/initrd/       initrd packages, module list and the rootfs laid over it
 config/partitions/   systemd-repart definitions, used by the build and shipped for first boot

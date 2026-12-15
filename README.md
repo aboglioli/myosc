@@ -94,15 +94,14 @@ moved onto a desktop image.
 
 | Variant | Features beside `base` |
 |---|---|
-| `server` | `firmware containers virt` |
-| `laptop` | `firmware laptop devel containers virt desktop` |
-| `laptop-nvidia` | `firmware laptop devel containers virt nvidia desktop` |
+| `server` | `firmware devel containers virt nvidia` |
+| `laptop` | `firmware laptop devel containers virt nvidia desktop` |
 
 `VARIANT=<name> ./build.sh image` builds one; the default is `DEFAULT_VARIANT` in `config/image.conf`. Artifacts are
 named `myosc-<variant>_<version>_x86-64.*`, the booted variant is `VARIANT_ID` in `/etc/os-release`, and
 `myosc rollback` and the sysupdate transfers only consider entries of that variant. `FEATURES="a b" ./build.sh image`
 builds the variant `custom` instead: it is for local experiments, no release carries it, so it never finds an update.
-Only the x86-64 server, laptop and laptop-nvidia roles are release targets; none has been qualified on every
+Only the x86-64 server and laptop roles are release targets; none has been qualified on every
 hardware model, so treat a new machine as untested until the checks in "Qualifying a host" pass.
 
 ## Features
@@ -120,8 +119,10 @@ The NVIDIA driver uses the open kernel modules (Turing and newer GPUs). `config/
 rebuilds the module from RPM Fusion's source for the exact kernel the root installs, and
 `scripts/sign-kernel-modules.sh` signs it with the boot key. Any other out-of-tree module (ZFS, ...) is one more
 recipe in its own feature directory; see the README there. The kernel only loads signed modules
-(`module.sig_enforce=1`), so enrol `boot.der` on the host before the driver can load. Without a GPU nothing
-loads and nothing fails.
+(`module.sig_enforce=1`), so enrol `boot.der` on the host before the driver can load. Every variant carries the
+driver: on a host without an NVIDIA GPU nothing loads and nothing fails. The kernel command line blacklists `nouveau`
+and `nova_core` on every host, so an NVIDIA GPU older than Turing, which the open module does not support, gets no
+accelerated driver at all.
 
 ## Partitions
 
@@ -166,7 +167,7 @@ without one are created on first boot.
 | Change kernel arguments | `cmdline.txt` of a feature (`base` for all hosts), or `EXTRA_CMDLINE` for one build |
 | Resize the slots or data | `config/partitions/*.conf`, checked with `./plan-partitions.sh` |
 | Rename the image, change the release or architecture | `config/image.conf` |
-| Leave a feature out | drop it from `FEATURES`, for example `FEATURES="firmware containers"` is a headless server without NVIDIA, VMs or desktop |
+| Leave a feature out | drop it from `FEATURES`, for example `FEATURES="firmware containers"` is a headless host without build tools, NVIDIA, VMs or desktop |
 | Add an operator recipe | drop a `*.just` file in `/etc/myosc/just` on a host, or `config/features/base/rootfs/usr/share/myosc/just` in the image |
 
 ## The myosc command
