@@ -29,5 +29,3 @@ virtiofsd
 spice-server
 spice-protocol
 genisoimage
-lxc
-lxcfs
