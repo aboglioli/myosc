@@ -29,7 +29,7 @@ architecture_field() {
     esac
 }
 
-# artifact_name <version> <suffix>: myosc-laptop_2026.12.13.01_x86-64.raw
+# artifact_name <version> <suffix>: myosc-workstation_2026.12.13.01_x86-64.raw
 artifact_name() {
     echo "${IMAGE_NAME}-${VARIANT}_$1_${IMAGE_ARCH}$2"
 }

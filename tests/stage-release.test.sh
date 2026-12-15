@@ -19,14 +19,14 @@ make_artifacts() {
     head -c 300000 /dev/urandom > "$ARTIFACTS/root.erofs"
     head -c 100000 /dev/urandom > "$ARTIFACTS/root.verity"
     head -c 4096 /dev/urandom > "$ARTIFACTS/root.verity-sig"
-    head -c 300000 /dev/urandom > "$ARTIFACTS/myosc-laptop_${VERSION}_x86-64.raw"
+    head -c 300000 /dev/urandom > "$ARTIFACTS/myosc-workstation_${VERSION}_x86-64.raw"
     echo der > "$ARTIFACTS/boot.der"
     echo "{}" > "$ARTIFACTS/build-manifest.json"
     printf 'quiet roothash=%s' "$hash" > "$WORK/cmdline"
     cp /bin/true "$WORK/elf"
     objcopy -O pei-x86-64 "$WORK/elf" "$WORK/pe"
-    objcopy --add-section ".cmdline=$WORK/cmdline" "$WORK/pe" "$ARTIFACTS/myosc-laptop_${VERSION}_x86-64.efi"
-    head -c 6000 /dev/urandom >> "$ARTIFACTS/myosc-laptop_${VERSION}_x86-64.efi"
+    objcopy --add-section ".cmdline=$WORK/cmdline" "$WORK/pe" "$ARTIFACTS/myosc-workstation_${VERSION}_x86-64.efi"
+    head -c 6000 /dev/urandom >> "$ARTIFACTS/myosc-workstation_${VERSION}_x86-64.efi"
 }
 
 assert_fails() {

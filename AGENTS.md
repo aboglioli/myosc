@@ -64,7 +64,7 @@ justfile             developer recipes (build, stage, vm, install, check)
 scripts/             build steps; each documents its inputs, environment and usage at the top
 scripts/lib/         sourced libraries: features, image identity, kernel version, overlay, signing keys, build profile, version
 config/image.conf    image identity: name, architecture, Fedora release, release URL, DEFAULT_VARIANT
-config/variants/     named roles: the feature list of each (server, laptop)
+config/variants/     named roles: the feature list of each (workstation, legacy-nvidia)
 config/features/     one directory per capability; `base` is always included
 config/initrd/       initrd packages, module list and the rootfs laid over it
 config/partitions/   systemd-repart definitions, used by the build and shipped for first boot
@@ -287,7 +287,7 @@ These are deliberate; do not "fix" them.
 | zstd level 3 by default | accepted | Time over a few percent of size; configurable |
 | Pool unlock at runtime | untested | `unlock-pool-members` and `pool-add` are covered by stubs only; real dm-crypt, TPM2 and a multi-disk boot are unverified |
 | `FEATURES=` builds named `custom` | rule | Never matches a release, so a local experiment can never update itself |
-| Power policy tools such as TLP or `powertop --auto-tune` | declined (carried over from myosi) | `power-profiles-daemon` owns it in the `laptop` feature; a second tool would fight it |
+| Power policy tools such as TLP or `powertop --auto-tune` | declined (carried over from myosi) | `power-profiles-daemon` owns it in the `power` feature; a second tool would fight it |
 
 ## Relation to myosi
 

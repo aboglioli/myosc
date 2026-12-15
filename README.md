@@ -10,7 +10,7 @@ writes a signed, bootable disk image.
 
 ```bash
 EXTRA_CMDLINE="console=ttyS0" ./build.sh image   # build the default variant into out/
-VARIANT=server ./build.sh image                  # build another variant (see Variants)
+VARIANT=legacy-nvidia ./build.sh image                  # build another variant (see Variants)
 ./vm.sh fresh                                    # boot it in qemu; log in as root, password "myosc"
 ./install-to-disk.sh /dev/sdX                    # write it to a USB stick or disk (erases it)
 ./plan-partitions.sh 128G                        # preview how first boot partitions a 128G disk
@@ -89,25 +89,34 @@ layers). A file nobody touched keeps following the image; a file this host chang
 ## Variants
 
 A variant is a named role: the list of features it contains, in `config/variants/<name>.conf`. Releases carry
-one set of artifacts per variant and a host only updates from the files of its own variant, so a server is never
-moved onto a desktop image.
+one set of artifacts per variant and a host only updates from the files of its own variant.
 
-| Variant | Features beside `base` |
-|---|---|
-| `server` | `firmware devel containers virt nvidia` |
-| `laptop` | `firmware laptop devel containers virt nvidia desktop` |
+| Variant | Features beside `base` | For |
+|---|---|---|
+| `workstation` | `firmware power devel containers virt nvidia desktop` | every host: laptop, desktop PC or server |
+| `legacy-nvidia` | `firmware power devel containers virt nvidia-legacy desktop` | the same, with the legacy driver for Maxwell, Pascal and Volta GPUs (GeForce GTX 10 series and older) |
+
+The two differ only in the NVIDIA driver, because the current driver (Turing and newer, open kernel module) dropped
+the older GPUs and the two driver branches cannot be installed together. Pick `legacy-nvidia` when the host has a GTX
+900, GTX 10 or Titan V class GPU. A host without an NVIDIA GPU can use either: nothing loads and nothing fails.
+
+One image serves every kind of host, so what only some hosts need is conditional and does nothing elsewhere. The battery
+policy (`myosc-power-tune`) is skipped without a battery, `thermald` is skipped on a non-Intel CPU, the gaming
+kernel settings and the Flathub remote are started by `graphical.target` only, and a host that has no use for the desktop
+switches to a text boot with `sudo myosc headless` (`sudo myosc graphical` undoes it); the choice lives in `/etc` and
+survives updates.
 
 `VARIANT=<name> ./build.sh image` builds one; the default is `DEFAULT_VARIANT` in `config/image.conf`. Artifacts are
 named `myosc-<variant>_<version>_x86-64.*`, the booted variant is `VARIANT_ID` in `/etc/os-release`, and
 `myosc rollback` and the sysupdate transfers only consider entries of that variant. `FEATURES="a b" ./build.sh image`
 builds the variant `custom` instead: it is for local experiments, no release carries it, so it never finds an update.
-Only the x86-64 server and laptop roles are release targets; none has been qualified on every
+Only the x86-64 workstation and legacy-nvidia roles are release targets; none has been qualified on every
 hardware model, so treat a new machine as untested until the checks in "Qualifying a host" pass.
 
 ## Features
 
-The image is `base` plus the features in `FEATURES`: `firmware`, `laptop`, `devel`, `containers` (podman, Incus,
-distrobox), `virt` (QEMU/KVM, libvirt, swtpm), `nvidia` and `desktop`. A feature is a directory in
+The image is `base` plus the features in `FEATURES`: `firmware`, `power` (battery policy and power profiles), `devel`, `containers` (podman, Incus,
+distrobox), `virt` (QEMU/KVM, libvirt, swtpm), `nvidia` or `nvidia-legacy`, and `desktop`. A feature is a directory in
 `config/features/`; see the README there for what it may hold.
 
 The desktop is niri on greetd with tuigreet, PipeWire audio, Bluetooth, and Flatpak (Flathub is added on
@@ -115,14 +124,14 @@ first network connection) for applications; foot is the terminal and browsers co
 that RPM Fusion's full ffmpeg really replaced Fedora's, since the browser's H.264 support depends on it.
 With a display manager installed the default boot target is `graphical.target`.
 
-The NVIDIA driver uses the open kernel modules (Turing and newer GPUs). `config/features/nvidia/kernel-module.sh`
-rebuilds the module from RPM Fusion's source for the exact kernel the root installs, and
-`scripts/sign-kernel-modules.sh` signs it with the boot key. Any other out-of-tree module (ZFS, ...) is one more
+The `nvidia` feature uses the open kernel modules (Turing and newer GPUs); `nvidia-legacy` uses the proprietary 580
+branch that RPM Fusion keeps as the `-580xx` packages (Maxwell, Pascal and Volta; older Kepler and Fermi GPUs are not
+covered). Each `kernel-module.sh` rebuilds the module from RPM Fusion's source for the exact kernel the root installs,
+and `scripts/sign-kernel-modules.sh` signs it with the boot key. Any other out-of-tree module (ZFS, ...) is one more
 recipe in its own feature directory; see the README there. The kernel only loads signed modules
-(`module.sig_enforce=1`), so enrol `boot.der` on the host before the driver can load. Every variant carries the
-driver: on a host without an NVIDIA GPU nothing loads and nothing fails. The kernel command line blacklists `nouveau`
-and `nova_core` on every host, so an NVIDIA GPU older than Turing, which the open module does not support, gets no
-accelerated driver at all.
+(`module.sig_enforce=1`), so enrol `boot.der` on the host before the driver can load. On a host without an NVIDIA GPU
+nothing loads and nothing fails. The kernel command line blacklists `nouveau` and `nova_core` on every host, so a GPU
+that the installed driver does not support gets no accelerated driver at all: that is what `legacy-nvidia` is for.
 
 ## Partitions
 
