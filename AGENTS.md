@@ -173,6 +173,7 @@ version string (`validate_version` enforces it: `-rc.N` and `-beta.N` fit, `-alp
   the recovery key, and only then kills the bootstrap slot, authorized by the recovery key. It is idempotent. Killing a
   slot must be authorized by a different slot.
 - The initrd unlock tries the bootstrap key first and falls back to the TPM, so a host keeps booting after `data-seal`.
+- Pool members (`data-<N>` LUKS labels) are opened by `unlock-pool-members` under `data-<N>-<LUKS UUID prefix>`, so duplicated labels never share a mapper name. Every attach passes `headless=yes`, so only the one shared passphrase prompt can ask. It is a service because generators run before udev sees any disk and the crypttab lives on the pool itself. `myosc pool-add` is the supported way to create a member; disks that gate neither `/var` nor `/etc` use a normal `/etc/crypttab`.
 - `find-data-partition` identifies the data partition from the root's PARTUUID (from the `roothash=` on the cmdline), on
   the same disk, and refuses ambiguity. Do not select by label alone: every myosc disk shares labels.
 - The bootstrap key is public in every release artifact (initrd on the ESP). A host is protected only after `data-seal`;
@@ -283,7 +284,7 @@ These are deliberate; do not "fix" them.
 | `UnifiedKernelImages` built by `ukify` in our pipeline | rule | Distribution kernel-install hooks need a live systemd and `/proc` |
 | `-alpha.N` prereleases | rejected | Partition label limit |
 | zstd level 3 by default | accepted | Time over a few percent of size; configurable |
-| Single-disk data unlock | gap | Multi-disk pools and extra encrypted disks need a service like myosi's data-attach |
+| Pool unlock at runtime | untested | `unlock-pool-members` and `pool-add` are covered by stubs only; real dm-crypt, TPM2 and a multi-disk boot are unverified |
 | `FEATURES=` builds named `custom` | rule | Never matches a release, so a local experiment can never update itself |
 | Power policy tools such as TLP or `powertop --auto-tune` | declined (carried over from myosi) | `power-profiles-daemon` owns it in the `laptop` feature; a second tool would fight it |
 

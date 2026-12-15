@@ -178,7 +178,7 @@ and `/etc/myosc/just` is imported, so a feature adds recipes by shipping a file.
 |---|---|
 | update | `update`, `check-update`, `versions`, `status`, `rollback`, `boot-sync`, `vacuum` |
 | users | `user-create`, `user-forget`, `root-lock` |
-| security | `secure-boot`, `verity`, `security-check`, `data-seal`, `enroll-keys` |
+| security | `secure-boot`, `verity`, `security-check`, `data-seal`, `pool-add`, `pool-status`, `enroll-keys` |
 | etc | `etc-list`, `etc-diff`, `etc-reset`, `etc-reset-queue` |
 | hardware | `power`, `firmware-update`, `hardware` |
 | network | `network`, `wifi`, `firewall`, `bridge-create`, `bridge-status`, `bridge-delete` |
@@ -255,6 +255,13 @@ mounted, used as swap, held by another device or too small. `--unverified` skips
   alone unlocks the disk, creates a recovery key, and only then removes the bootstrap key, authorized by the recovery
   key. Write the recovery key down before continuing: it is shown once. Run `myosc security-check` before trusting a
   host; a check that cannot run counts as a failure.
+- Data pool: `myosc pool-add <device>` formats a whole disk as a LUKS2 container labelled `data-<N>`, protects it with
+  a passphrase (and a TPM2 slot once `data-seal` has run, proven before the disk is added), then adds it to the btrfs
+  pool behind `/var`. At boot the initrd opens every `data-<N>` container it finds, trying the bootstrap key, then
+  the TPM2 slot, then one passphrase or recovery key typed at the console for all remaining disks, and waits up to
+  two minutes for the pool to be complete. A disk carrying a `data-<N>` label but another filesystem is closed again.
+  Disks that do not hold `/var` or `/etc` use an ordinary `/etc/crypttab` entry. `myosc pool-status` lists the pool.
+  The unlock step lives in the initrd, so a host needs an update that ships a new UKI before it applies.
 - The ESP is mounted by a generator from the PARTUUID the firmware booted from (`LoaderDevicePartUUID`), so a second
   myosc disk with the same labels cannot receive an update meant for the running one. `myosc boot-sync` and
   `myosc update` run `esp-check` first and refuse when the ESP is not the boot one.

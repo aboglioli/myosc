@@ -17,6 +17,15 @@ data-seal: _root
     @/usr/libexec/myosc/data-seal
 
 [group('security')]
+pool-add device: _root
+    @/usr/libexec/myosc/pool-add "{{device}}"
+
+[group('security')]
+pool-status:
+    @btrfs filesystem show /var
+    @lsblk --output NAME,SIZE,LABEL,FSTYPE | grep -E 'NAME|data' || true
+
+[group('security')]
 enroll-keys:
     @bootctl status --no-pager | grep -i "secure boot"
     @echo "Boot certificate: /efi/keys/boot.der. Put the firmware in Setup Mode to enroll it automatically at the next boot."
