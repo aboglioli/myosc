@@ -1,11 +1,12 @@
 # Hardware firmware and CPU microcode. linux-firmware is the full set; the vendor packages
-# below split out the large blobs that laptops and workstations need.
+# below split out the large blobs that laptops and workstations need. nvidia-gpu-firmware is left out on purpose: it
+# only serves nouveau and nova_core, which the kernel command line blacklists, and the NVIDIA driver ships its own GSP
+# firmware.
 linux-firmware
 microcode_ctl
 amd-ucode-firmware
 amd-gpu-firmware
 intel-gpu-firmware
-nvidia-gpu-firmware
 iwlwifi-mvm-firmware
 iwlwifi-dvm-firmware
 iwlegacy-firmware
