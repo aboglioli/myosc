@@ -1,0 +1,13 @@
+[Unit]
+Description=Apply the kernel settings that games need
+Documentation=file:///usr/share/myosc/gaming-sysctl.conf
+# Only where a desktop session runs: a headless host keeps the kernel defaults, split-lock mitigation included.
+After=systemd-sysctl.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/systemd/systemd-sysctl /usr/share/myosc/gaming-sysctl.conf
+
+[Install]
+WantedBy=graphical.target

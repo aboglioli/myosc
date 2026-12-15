@@ -68,10 +68,25 @@ apply_cpu_bias() {
     done
 }
 
+# The watchdog costs wakeups on battery. The boot value is restored on AC, and only when it was lowered here.
+apply_nmi_watchdog() {
+    local state=/run/myosc-nmi-watchdog knob=/proc/sys/kernel/nmi_watchdog
+    [ -w "$knob" ] || return 0
+    if [ "$1" = battery ]; then
+        [ -e "$state" ] || cat "$knob" > "$state"
+        write_if_present 0 "$knob"
+    elif [ -e "$state" ]; then
+        write_if_present "$(cat "$state")" "$knob"
+        rm -f "$state"
+    fi
+}
+
 if on_ac; then
+    apply_nmi_watchdog ac
     powerprofilesctl set balanced 2>/dev/null || apply_cpu_bias "$AC_EPP" "schedutil ondemand"
     apply_cpu_ceiling 100
 else
+    apply_nmi_watchdog battery
     powerprofilesctl set power-saver 2>/dev/null || apply_cpu_bias "$BATTERY_EPP" "powersave schedutil"
     # The power-saver profile leaves the frequency ceiling alone.
     apply_cpu_ceiling "$BATTERY_MAX_FREQ_PCT"

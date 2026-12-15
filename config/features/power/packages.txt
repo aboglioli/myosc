@@ -1,0 +1,6 @@
+# Power management for hosts that run on a battery. power-profiles-daemon owns the CPU and platform profile;
+# myosc-power-tune adds the battery-only policy it does not cover and is skipped on hosts without a battery,
+# so these are harmless on desktops and servers.
+power-profiles-daemon
+upower
+thermald
