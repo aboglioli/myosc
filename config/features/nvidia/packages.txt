@@ -6,7 +6,6 @@ xorg-x11-drv-nvidia-libs
 xorg-x11-drv-nvidia-cuda
 xorg-x11-drv-nvidia-power
 nvidia-modprobe
-nvidia-gpu-firmware
 libva-nvidia-driver
 egl-wayland
 nvidia-container-toolkit
