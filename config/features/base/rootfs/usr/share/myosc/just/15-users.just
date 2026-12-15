@@ -10,6 +10,7 @@ user-create $name: _root
     useradd --create-home --groups "$groups" "$name"
     passwd "$name"
     echo "$name can log in on the console and use sudo. Add SSH keys to ~$name/.ssh/authorized_keys."
+    [ ! -x /usr/libexec/myosc/homebrew-setup ] || echo "To install Homebrew and its tools, log in as $name and run: sudo myosc homebrew"
     [ "$(passwd -S root | cut -d' ' -f2)" = L ] || echo "root still has a password: run 'myosc root-lock' once you have checked that $name can log in."
 
 [group('users')]
