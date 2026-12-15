@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests pool member discovery: unique mapper names per container, foreign pools closed, no double open.
+# Tests pool member unlocking: each method (bootstrap key, TPM2, passphrase), unique mapper names per
+# container, foreign pools closed, no double open.
 
 set -euo pipefail
 
@@ -11,16 +12,11 @@ trap 'rm -rf "$WORK"' EXIT
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-mkdir -p "$WORK/bin" "$WORK/mapper" "$WORK/sys" "$WORK/openable"
-export WORK MAPPER_DIR=$WORK/mapper SYS_BLOCK=$WORK/sys WAIT_SECONDS=0 PASSPHRASE_ATTEMPTS=1
-export BOOTSTRAP_KEY=$WORK/key CRYPTSETUP_ATTACH=$WORK/bin/attach ASK_PASSWORD=$WORK/bin/ask
+mkdir -p "$WORK/bin" "$WORK/mapper" "$WORK/sys" "$WORK/key" "$WORK/tpm" "$WORK/pass"
+export WORK MAPPER_DIR=$WORK/mapper SYS_BLOCK=$WORK/sys WAIT_SECONDS=0 PASSPHRASE_ATTEMPTS=3
+export BOOTSTRAP_KEY=$WORK/bootstrap.key CRYPTSETUP_ATTACH=$WORK/bin/attach ASK_PASSWORD=$WORK/bin/ask
 export PATH=$WORK/bin:$PATH
-: > "$WORK/key"
-
-printf 'POOL' > "$MAPPER_DIR/data"
-printf 'POOL' > "$WORK/openable/sdb1"
-printf 'POOL' > "$WORK/openable/sdc1"
-printf 'FOREIGN' > "$WORK/openable/sdd1"
+: > "$BOOTSTRAP_KEY"
 
 cat > "$WORK/bin/lsblk" <<'STUB'
 #!/usr/bin/env bash
@@ -32,44 +28,132 @@ cat "$WORK/lsblk.out"
 STUB
 cat > "$WORK/bin/attach" <<'STUB'
 #!/usr/bin/env bash
-name=$2 device=$3
+name=$2 device=${3##*/} keyfile=$4 options=$5
 [ ! -e "$MAPPER_DIR/$name" ] || exit 1
-[ -e "$WORK/openable/${device##*/}" ] || exit 1
-cp "$WORK/openable/${device##*/}" "$MAPPER_DIR/$name"
+[[ $options == *headless=yes* ]] || { echo "attach without headless=yes would prompt" >&2; exit 1; }
+if [ "$keyfile" = "$BOOTSTRAP_KEY" ]; then
+    [ -e "$WORK/key/$device" ] || exit 1
+else
+    [[ $options == *tpm2-device=auto* ]] && [ -e "$WORK/tpm/$device" ] || exit 1
+fi
+cp "$WORK/content/$device" "$MAPPER_DIR/$name"
 STUB
 cat > "$WORK/bin/cryptsetup" <<'STUB'
 #!/usr/bin/env bash
-[ "$1" = close ] && rm -f "$MAPPER_DIR/$2"
-exit 0
+case $1 in
+    close) rm -f "$MAPPER_DIR/$2" ;;
+    open)
+        entered=$(cat)
+        device=${*: -2:1}
+        name=${*: -1}
+        [ "$entered" = "$(cat "$WORK/pass/${device##*/}" 2> /dev/null)" ] || exit 2
+        cp "$WORK/content/${device##*/}" "$MAPPER_DIR/$name"
+        ;;
+esac
+STUB
+cat > "$WORK/bin/ask" <<'STUB'
+#!/usr/bin/env bash
+count=$(cat "$WORK/asked" 2> /dev/null || echo 0)
+echo $((count + 1)) > "$WORK/asked"
+sed -n "$((count + 1))p" "$WORK/answers"
 STUB
 cat > "$WORK/bin/btrfs" <<'STUB'
 #!/usr/bin/env bash
 [ "$1 $2" = "device ready" ] || exit 0
-[ -e "$MAPPER_DIR/data-1-aaaaaaaa" ] && [ -e "$MAPPER_DIR/data-2-cccccccc" ]
+for expected in $(cat "$WORK/expected"); do
+    [ -e "$MAPPER_DIR/$expected" ] || exit 1
+done
 STUB
-printf '#!/usr/bin/env bash\nexit 1\n' > "$WORK/bin/ask"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/bin/udevadm"
 chmod +x "$WORK"/bin/*
 
-cat > "$WORK/lsblk.out" <<'FIXTURE'
-/dev/sdd1 crypto_LUKS data-1 bbbbbbbb-0000-0000-0000-000000000000
-/dev/sdb1 crypto_LUKS data-1 aaaaaaaa-0000-0000-0000-000000000000
-/dev/sdc1 crypto_LUKS data-2 cccccccc-0000-0000-0000-000000000000
-/dev/sde1 crypto_LUKS other-1 eeeeeeee-0000-0000-0000-000000000000
-/dev/sdf1 ext4 data-3 ffffffff-0000-0000-0000-000000000000
-FIXTURE
+reset() {
+    rm -rf "$WORK/key" "$WORK/tpm" "$WORK/pass" "$WORK/content" "$WORK/asked" "$WORK/answers" "$MAPPER_DIR" "$SYS_BLOCK"
+    mkdir -p "$WORK/key" "$WORK/tpm" "$WORK/pass" "$WORK/content" "$MAPPER_DIR" "$SYS_BLOCK"
+    printf 'POOL' > "$MAPPER_DIR/data"
+    : > "$WORK/answers"
+    : > "$WORK/lsblk.out"
+}
 
-"$SCRIPT" > "$WORK/out" || { cat "$WORK/out"; fail "pool with a duplicated label did not assemble"; }
+member() {
+    local device=$1 label=$2 uuid=$3 content=${4:-POOL}
+    printf '/dev/%s crypto_LUKS %s %s-0000-0000-0000-000000000000\n' "$device" "$label" "$uuid" >> "$WORK/lsblk.out"
+    printf '%s' "$content" > "$WORK/content/$device"
+}
 
+asked() { cat "$WORK/asked" 2> /dev/null || echo 0; }
+
+run() {
+    "$SCRIPT" > "$WORK/out" 2>&1 || { cat "$WORK/out"; fail "$1"; }
+}
+
+run_fails() {
+    ! "$SCRIPT" > "$WORK/out" 2>&1 || fail "$1"
+}
+
+reset
+member sdb1 data-1 aaaaaaaa
+touch "$WORK/key/sdb1"
+echo data-1-aaaaaaaa > "$WORK/expected"
+run "the bootstrap key did not open a member"
+[ "$(asked)" -eq 0 ] || fail "the bootstrap key path prompted"
+
+reset
+member sdb1 data-1 aaaaaaaa
+touch "$WORK/tpm/sdb1"
+echo data-1-aaaaaaaa > "$WORK/expected"
+run "the TPM2 slot did not open a member"
+[ "$(asked)" -eq 0 ] || fail "the TPM2 path prompted"
+
+reset
+member sdb1 data-1 aaaaaaaa
+member sdc1 data-2 cccccccc
+printf 'correct horse' > "$WORK/pass/sdb1"
+printf 'correct horse' > "$WORK/pass/sdc1"
+printf 'wrong\ncorrect horse\n' > "$WORK/answers"
+printf 'data-1-aaaaaaaa\ndata-2-cccccccc\n' > "$WORK/expected"
+run "one passphrase did not open two members"
+[ "$(asked)" -eq 2 ] || fail "expected a wrong answer then a right one (2 prompts), got $(asked)"
+
+reset
+member sdb1 data-1 aaaaaaaa
+printf 'secret' > "$WORK/pass/sdb1"
+printf 'a\nb\nc\nsecret\n' > "$WORK/answers"
+echo data-1-aaaaaaaa > "$WORK/expected"
+run_fails "a fourth passphrase attempt was allowed"
+[ "$(asked)" -eq 3 ] || fail "expected 3 attempts, got $(asked)"
+
+reset
+member sdb1 data-1 aaaaaaaa
+member sdc1 data-2 cccccccc
+member sdd1 data-3 dddddddd
+touch "$WORK/key/sdb1" "$WORK/tpm/sdc1"
+printf 'secret' > "$WORK/pass/sdd1"
+printf 'secret\n' > "$WORK/answers"
+printf 'data-1-aaaaaaaa\ndata-2-cccccccc\ndata-3-dddddddd\n' > "$WORK/expected"
+run "a pool mixing key, TPM2 and passphrase members did not assemble"
+[ "$(asked)" -eq 1 ] || fail "only the passphrase member should prompt, got $(asked) prompts"
+
+reset
+member sdd1 data-1 bbbbbbbb FOREIGN
+member sdb1 data-1 aaaaaaaa
+member sdc1 data-2 cccccccc
+member sde1 other-1 eeeeeeee
+printf '/dev/sdf1 ext4 data-3 ffffffff-0000-0000-0000-000000000000\n' >> "$WORK/lsblk.out"
+touch "$WORK/key/sdd1" "$WORK/key/sdb1" "$WORK/key/sdc1" "$WORK/key/sde1"
+printf 'data-1-aaaaaaaa\ndata-2-cccccccc\n' > "$WORK/expected"
+run "a pool with a duplicated label did not assemble"
 [ -e "$MAPPER_DIR/data-1-aaaaaaaa" ] || fail "real data-1 member was not kept"
-[ -e "$MAPPER_DIR/data-2-cccccccc" ] || fail "data-2 member was not opened"
 [ ! -e "$MAPPER_DIR/data-1-bbbbbbbb" ] || fail "foreign disk with the same label stayed open"
 [ ! -e "$MAPPER_DIR/other-1-eeeeeeee" ] || fail "a container without a data-N label was opened"
 
+reset
+member sdb1 data-1 aaaaaaaa
+touch "$WORK/key/sdb1"
 mkdir -p "$SYS_BLOCK/sdb1/holders"
 touch "$SYS_BLOCK/sdb1/holders/dm-9"
-rm -f "$MAPPER_DIR"/data-*
-"$SCRIPT" > /dev/null || true
+echo data-1-aaaaaaaa > "$WORK/expected"
+run_fails "a container already backing a mapping was treated as a member"
 [ ! -e "$MAPPER_DIR/data-1-aaaaaaaa" ] || fail "a container already backing a mapping was opened again"
 
 echo "ok"

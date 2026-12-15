@@ -58,7 +58,7 @@ pool_uuid() {
 
 try_key_then_tpm() {
     local device=$1 name=$2
-    if [ -r "$BOOTSTRAP_KEY" ] && "$CRYPTSETUP_ATTACH" attach "$name" "$device" "$BOOTSTRAP_KEY" luks,discard > /dev/null 2>&1; then
+    if [ -r "$BOOTSTRAP_KEY" ] && "$CRYPTSETUP_ATTACH" attach "$name" "$device" "$BOOTSTRAP_KEY" luks,discard,headless=yes > /dev/null 2>&1; then
         say "$name opened with the bootstrap key"
         return 0
     fi
