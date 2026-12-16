@@ -53,7 +53,13 @@ readonly SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev
 if [ "$VARIANT" != custom ]; then
     FEATURES=$(variant_features "$PWD/config/variants" "$VARIANT")
 fi
-readonly FEATURES=${FEATURES:-}
+# The feature list is shell words, including when a caller separates them with
+# newlines. Validate and pass the same canonical list across the build boundary.
+FEATURES=${FEATURES:-}
+read -ra FEATURE_NAMES <<< "${FEATURES//$'\n'/ }"
+FEATURES=${FEATURE_NAMES[*]}
+readonly FEATURES
+readonly -a FEATURE_NAMES
 readonly EXTRA_CMDLINE=${EXTRA_CMDLINE:-}
 readonly BUILD_MODE=${BUILD_MODE:-release}
 readonly EROFS_ZSTD_LEVEL=${EROFS_ZSTD_LEVEL:-}
@@ -153,10 +159,8 @@ base_image_digest() {
 # podman_build <stage> <podman-argument>...: builds the Containerfile up to a stage.
 podman_build() {
     local target=$1 keys base_digest revision
-    local -a feature_names
     shift
-    read -ra feature_names <<< "$FEATURES"
-    selected_features "${feature_names[@]}" > /dev/null
+    selected_features "${FEATURE_NAMES[@]}" > /dev/null
     keys=$(keys_identity)
     base_digest=$(base_image_digest)
     revision=${GITHUB_SHA:-$(git rev-parse HEAD 2> /dev/null || echo unknown)}

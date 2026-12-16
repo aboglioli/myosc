@@ -309,10 +309,11 @@ verify_parts() {
     cat "${parts[@]}" | zstd --test --quiet || fatal "The parts of ${image##*/} are not one complete image"
 }
 
+# Rename the whole directory on the same filesystem. Moving individual files would
+# expose a partial release, and would not notice a file added after the empty check.
 publish_staged_files() {
     local staging=$1 release=$2
-    mkdir -p "$release"
-    mv -- "$staging"/* "$release"/
+    mv -T -- "$staging" "$release"
 }
 
-main "$@"
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi
