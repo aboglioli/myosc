@@ -59,8 +59,13 @@ local_rpm_files() {
 main() {
     local root=$1
     shift
-    local packages
-    mapfile -t packages < <(list_entries "$@"; local_rpm_files; pinned_kernel_packages)
+    local listed local_rpms kernel
+    local -a packages=()
+    listed=$(list_entries "$@") || die "Cannot read the package lists: $*"
+    local_rpms=$(local_rpm_files) || die "Cannot list the packages in $LOCAL_RPMS"
+    kernel=$(pinned_kernel_packages) || die "Cannot read the kernel version from $KERNEL_VERSION_FILE"
+    read -r -d '' -a packages <<< "$listed $local_rpms $kernel" || true
+    [ "${#packages[@]}" -gt 0 ] || die "No packages to install from: $*"
 
     echo "Installing ${#packages[@]} packages into $root"
     mask_unused_kernel_install_hooks "$root"

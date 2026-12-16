@@ -1,0 +1,3 @@
+# Removed on purpose with the boot-only tools (packages.remove): the image boots a prebuilt UKI and initrd.
+dracut
+/usr/bin/grubby

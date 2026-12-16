@@ -94,12 +94,35 @@ create_keys() {
     chmod 600 "$KEYS_DIR"/*.key
 }
 
+# keys_identity: one value that changes when any key the build mounts as a secret changes. A secret is not
+# part of what the build cache compares, so without it a build after a key change would reuse steps signed
+# with the old keys. It is made of public values only: the certificate, the public half of the TPM policy
+# key and the checksum of the bootstrap key, which every image publishes anyway.
+keys_identity() {
+    {
+        openssl x509 -in "$KEYS_DIR/boot.crt" -noout -fingerprint -sha256
+        openssl pkey -in "$KEYS_DIR/pcr.key" -pubout
+        sha256sum < "$KEYS_DIR/data.key"
+    } | sha256sum | cut -d' ' -f1
+}
+
+# base_image_digest: the digest of the Fedora image the build starts from, recorded in the build manifest.
+base_image_digest() {
+    local image=registry.fedoraproject.org/fedora:$FEDORA_RELEASE
+    podman pull --quiet "$image" > /dev/null || die "Cannot pull $image" || return 1
+    podman image inspect --format '{{.Digest}}' "$image"
+}
+
 podman_build() {
-    local target=$1
+    local target=$1 base_digest keys
     shift
+    keys=$(keys_identity) || exit 1
     # shellcheck disable=SC2086
     selected_features $FEATURES > /dev/null || exit 1
+    base_digest=$(base_image_digest) || exit 1
     podman build \
+        --build-arg "BASE_IMAGE_DIGEST=$base_digest" \
+        --build-arg "KEYS_IDENTITY=$keys" \
         --security-opt label=disable \
         --build-arg "FEDORA_RELEASE=$FEDORA_RELEASE" \
         --build-arg "VERSION=$VERSION" \

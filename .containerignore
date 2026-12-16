@@ -1,2 +1,5 @@
 out
 keys
+.git
+.worktrees
+*.md
