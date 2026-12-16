@@ -3,6 +3,9 @@
 commands, so a boot can be checked without a person at the console.
 
 Usage: vm-console.py <socket> wait-login [timeout]          wait until the login prompt appears
+       vm-console.py <socket> type <pattern> <text> [timeout]
+                                                            before any login: type the text when the pattern
+                                                            appears, as for a question the boot asks
        vm-console.py <socket> run <command> [timeout]       log in if needed, run it, print its output, exit
                                                             with its status
        vm-console.py <socket> answer <command> <timeout> [<pattern> <reply>]...
@@ -11,7 +14,7 @@ Usage: vm-console.py <socket> wait-login [timeout]          wait until the login
                                                             A reply of the form \\N types group N of the match.
 Environment: MYOSC_ROOT_PASSWORD (default: myosc)
 
-Only noninteractive actions are logged. Answer sessions may contain recovery material.
+Only noninteractive actions are logged. Answer and type sessions may contain recovery material.
 """
 
 import os
@@ -85,12 +88,20 @@ class Console:
 def main() -> int:
     path, action = sys.argv[1], sys.argv[2]
     os.umask(0o077)
-    console = Console(path, sensitive=action == "answer")
+    console = Console(path, sensitive=action in ("answer", "type"))
     if action == "wait-login":
         console.send("\n")
         match = console.read_until(r"login: |emergency mode", float(sys.argv[3]) if len(sys.argv) > 3 else 600)
         if match.group(0) != "login: ":
             raise ConnectionError("the boot stopped in emergency mode")
+        return 0
+    if action == "type":
+        console.read_until(sys.argv[3], float(sys.argv[5]) if len(sys.argv) > 5 else 600)
+        # A password prompt discards what was typed before it finished setting up the terminal.
+        time.sleep(2)
+        console.send(sys.argv[4] + "\n")
+        # The serial line delivers slowly, and what is still in flight when the connection closes is lost.
+        time.sleep(2)
         return 0
     if action == "run":
         timeout = float(sys.argv[4]) if len(sys.argv) > 4 else 120

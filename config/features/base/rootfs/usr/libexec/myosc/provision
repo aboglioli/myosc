@@ -51,9 +51,9 @@ check_data_volume() {
         step open "the data volume could not be checked" "sudo myosc security-check"
     elif [ "$state" = retired ]; then
         if "$LIBEXEC/data-seal" --check >/dev/null 2>&1; then
-            step ready "bootstrap retired, TPM unlock verified and recovery enrolled"
+            step ready "the data volume is sealed and a recovery key is enrolled"
         else
-            step open "TPM unlock or recovery enrollment could not be verified" "sudo myosc security-check"
+            step open "the seal of the data volume could not be verified" "sudo myosc security-check"
         fi
     else
         step open "seal the data volume: the public bootstrap key still opens it" "sudo myosc data-seal"

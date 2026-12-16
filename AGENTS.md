@@ -306,13 +306,19 @@ version string (`validate_version` enforces it: `-rc.N` and `-beta.N` fit, `-alp
 - `config/features/base/rootfs/usr/libexec/myosc/data-seal` enrols TPM2 against the signed PCR 11 policy, **proves the
   TPM unlocks the disk** with a token-only credential test without mounting it again, creates or asks for
   the recovery key, and only then kills the bootstrap slot, authorized by the recovery key. It is idempotent. Killing a
-  slot must be authorized by a different slot.
+  slot must be authorized by a different slot. `data-seal --passphrase` runs the same steps with a passphrase of the
+  owner in place of the TPM2 slot, for a machine without a usable TPM2; the mode is always the operator's explicit
+  choice, never a fallback, because a TPM that is only disabled in the firmware looks the same as none. A key file
+  shows as `password` in `systemd-cryptenroll`, so a passphrase slot can only be recognized by its type once the
+  bootstrap key is retired; before that the passphrase is asked and tested.
 - The initrd unlock tries the bootstrap key first and falls back to the TPM, so a host keeps booting after `data-seal`.
 - Pool members (`data-<N>` LUKS labels) are opened by `unlock-pool-members` under `data-<N>-<LUKS UUID prefix>`, so duplicated labels never share a mapper name. Every attach passes `headless=yes`, so only the one shared passphrase prompt can ask. It is a service because generators run before udev sees any disk and the crypttab lives on the pool itself. `myosc pool-add` is the supported way to create a member; disks that gate neither `/var` nor `/etc` use a normal `/etc/crypttab`.
 - `find-data-partition` identifies the data partition from the root's PARTUUID (from the `roothash=` on the cmdline), on
   the same disk, and refuses ambiguity. Do not select by label alone: every myosc disk shares labels.
 - The bootstrap key is public in every release artifact (initrd on the ESP). A host is protected only after `data-seal`;
-  `myosc security-check` calls `data-seal --check` to verify retirement, TPM unlock and recovery enrollment.
+  `myosc security-check` calls `data-seal --check` to verify retirement, recovery enrollment and either TPM unlock
+  or, without a TPM2 slot, an enrolled passphrase. A TPM2 slot that exists and does not open the volume fails the
+  check even next to a passphrase.
   Enrollment alone does not prove the operator has retained the recovery credential.
 
 ### The ESP
@@ -389,7 +395,7 @@ with `set positional-arguments`. Rules:
 
 `tests/*.test.sh` each end with `<name>: ok`. They run real scripts against temporary directories, loopback files,
 and stubs only for tools that need privileges or hardware (`rpm`, `getent`, `passwd`, `nmcli`). Examples worth copying:
-`data-seal` against a loopback LUKS file through a pty, `semodule` against a throwaway chroot, mount logic under
+`data-seal --passphrase` against a LUKS file through a pty, `semodule` against a throwaway chroot, mount logic under
 `unshare -m`, the installer run to the end against a file with only `sudo` and `lsblk` replaced. Add or extend a
 test with every behaviour change. Test names read like sentences. Shared helpers do not
 live in helper files; keep them in the test that uses them.
@@ -491,9 +497,10 @@ When a lesson from one applies to the other, port it and say so in the commit.
   test helpers, and a stub that only looks like the artifact proves nothing about the checks.
 - **Interactive console exchanges are never logged**, even on failures. They include recovery material.
 - **`scripts/check-boot.sh` is the runtime proof** for boot, unlock, `/etc`, health and provisioning changes. State in
-  the pull request whether it ran. It does not cover an update between two versions, real firmware or real TPMs.
+  the pull request whether it ran. It boots one VM with a software TPM and one without a TPM, sealed with a
+  passphrase typed at the second boot. It does not cover an update between two versions, real firmware or real TPMs.
 
 Open decisions that belong to the owner, deliberately not taken here: separate offline PK/KEK keys instead of one
-boot certificate, a passphrase-only or TPM-plus-PIN unlock mode, the group set of an administrator, a variant without
+boot certificate, a TPM-plus-PIN unlock mode, a minimum strength for the sealing passphrase, the group set of an administrator, a variant without
 `devel` or `desktop` for servers, gaming defaults, and tracking the hash of each factory file so `etc-list` can tell a
 file the host changed from one that an older image shipped differently.

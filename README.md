@@ -332,6 +332,10 @@ The workflow refuses a tag that is not on `main`, but only those rules stop some
   alone unlocks the disk, creates a recovery key, and only then removes the bootstrap key, authorized by the recovery
   key. Write the recovery key down before continuing: it is shown once. Run `myosc security-check` before trusting a
   host; a check that cannot run counts as a failure.
+- A machine without a TPM2, with one too old for systemd (TPM 1.2) or with one you do not want to rely on is sealed
+  with `myosc data-seal --passphrase`: the same steps, with a passphrase of yours in place of the TPM. Every boot
+  then stops at the console and asks for it, so this is not for a machine nobody sits at. `data-seal` never picks
+  this by itself: when the TPM cannot be used it stops, keeps the bootstrap key and names the choice.
 - Data pool: `myosc pool-add <device>` formats a whole disk as a LUKS2 container labelled `data-<N>`, protects it with
   a passphrase (and a TPM2 slot once `data-seal` has run, proven before the disk is added), then adds it to the btrfs
   pool behind `/var`. At boot the initrd opens every `data-<N>` container it finds with the bootstrap key or the
@@ -406,7 +410,8 @@ of the build; the build fails if the root ships a vendor's microcode and the arc
 ## Before real hardware
 
 - The bootstrap LUKS key `keys/data.key` sits in the initrd on the unencrypted ESP, so a host is only protected after
-  `myosc data-seal`. Until then anyone holding the disk can read it.
+  `myosc data-seal`, or `myosc data-seal --passphrase` on a machine without a usable TPM2. Until then anyone
+  holding the disk can read it.
 - Enrol the boot certificate from the firmware setup (or put the firmware in Setup Mode), then check with `myosc secure-boot`.
   Modules are signed with the same key, so NVIDIA loads once it is enrolled.
 - SELinux is enforcing. Add `audit=1` to the command line to see denials.
