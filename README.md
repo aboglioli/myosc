@@ -25,6 +25,9 @@ Local builds go into `out/builds/<variant>/<version>/`. Choose a new `MYOSC_VERS
 replacing an existing image. VM and installer default to the configured variant and require `MYOSC_VERSION`
 if it has more than one build. Set `VARIANT=custom` to select a `FEATURES=` build. Only use implicit local
 selection for your own builds; downloaded images require a signed manifest and space for a private copy.
+The installer keeps that copy beside the download. For read-only media, shared downloads or limited space,
+set `MYOSC_INSTALL_TMPDIR` to a trusted writable directory. The installer refuses paths that let another
+user replace the copy or rename a parent directory during confirmation.
 Release tests need `sbsigntools`, `mtools`, `dosfstools` and binutils with PE support.
 
 `vm.sh` needs the 4 MB OVMF firmware (`edk2-ovmf`), `swtpm` and KVM. The VM's SSH is reachable on the loopback of the build machine only (`ssh -p 2222 root@127.0.0.1` needs a key in

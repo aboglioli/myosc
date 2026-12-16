@@ -5,6 +5,7 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
+unset MYOSC_INSTALL_TMPDIR
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/images" "$WORK/home" "$WORK/repo/config/trust" "$WORK/repo/scripts"
@@ -42,6 +43,7 @@ assert_refused "No SHA256SUMS.gpg" "$INSTALLER" /dev/null "$WORK/images/demo.raw
 sign_manifest
 echo tampered >> "$WORK/images/SHA256SUMS"
 assert_refused "signature of" "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst"
+[ -z "$(find "$WORK/images" -name '.install.*')" ]
 
 (cd "$WORK/images" && sha256sum demo.raw.zst > SHA256SUMS)
 sign_manifest
@@ -50,6 +52,16 @@ assert_refused "is not a block device" "$INSTALLER" "$WORK/images/demo.raw" "$WO
 (cd "$WORK/images" && echo "$(printf '0%.0s' {1..64})  demo.raw.zst" > SHA256SUMS)
 sign_manifest
 assert_refused "Checksum mismatch" "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst"
+[ -z "$(find "$WORK/images" -name '.install.*')" ]
+
+# Even a private directory can be moved if its parent permits renames.
+mkdir -p "$WORK/shared/private" "$WORK/trusted copy"
+chmod 0777 "$WORK/shared" "$WORK/images"
+assert_refused 'Unsafe snapshot path' "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst"
+MYOSC_INSTALL_TMPDIR=$WORK/shared/private assert_refused 'Unsafe snapshot path' "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst"
+MYOSC_INSTALL_TMPDIR="$WORK/trusted copy" assert_refused 'Checksum mismatch' "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst"
+[ -z "$(find "$WORK/trusted copy" -name '.install.*')" ]
+chmod 0700 "$WORK/images"
 
 (cd "$WORK/images" && sha256sum demo.raw.zst > SHA256SUMS)
 sign_manifest

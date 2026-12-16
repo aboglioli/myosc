@@ -14,6 +14,7 @@
 #                local build selected by VARIANT and MYOSC_VERSION, without manifest verification. An image
 #                given explicitly needs SHA256SUMS and SHA256SUMS.gpg next to it, as a release has them.
 #   --unverified install an image without a signed manifest. Nothing then proves where it comes from.
+#   MYOSC_INSTALL_TMPDIR   trusted writable directory for the verified copy (default: beside the image)
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -28,6 +29,30 @@ unverified=false
 readonly PARTITION_TABLE_BYTES=$((2 * 1024 * 1024))
 IMAGE_FILES=()
 SNAPSHOT=
+
+# A private leaf alone does not prevent another user renaming it or an ancestor
+# during confirmation. Check from the root down; sticky directories protect owned entries.
+trusted_directory() {
+    local path=$1 parent=${1%/*} owner mode
+    if [ "$path" != / ]; then
+        trusted_directory "${parent:-/}" || return 1
+    fi
+    [ -d "$path" ] && [ ! -L "$path" ] || return 1
+    read -r owner mode < <(stat -c '%u %a' -- "$path") || return 1
+    (( owner == 0 || owner == EUID )) || return 1
+    (( (8#$mode & 0022) == 0 || (8#$mode & 01000) != 0 ))
+}
+
+prepare_snapshot() {
+    local parent
+    parent=$(realpath -e -- "${MYOSC_INSTALL_TMPDIR:-$(dirname -- "$1")}") || die 'Cannot resolve snapshot directory'
+    trusted_directory "$parent" || die "Unsafe snapshot path: $parent; set MYOSC_INSTALL_TMPDIR to a trusted directory"
+    umask 077
+    SNAPSHOT=$(mktemp -d -p "$parent" .install.XXXXXX) \
+        || die "Cannot create a copy in $parent; set MYOSC_INSTALL_TMPDIR to a writable directory"
+    trap 'rm -rf -- "$SNAPSHOT"' EXIT
+    [ "$(stat -c '%u:%a' -- "$SNAPSHOT")" = "$EUID:700" ] || die 'Cannot guarantee a private snapshot directory'
+}
 
 # manifest_digest <SHA256SUMS> <name>: the checksum of the one line that lists exactly this file.
 manifest_digest() {
@@ -213,10 +238,7 @@ main() {
             sums=$(dirname "$image")/SHA256SUMS
             [ -f "$sums" ] || die "No SHA256SUMS next to $image; download it with the image or pass --unverified"
             # Authenticate private copies. Confirmation may leave a long window before the write.
-            umask 077
-            SNAPSHOT=$(mktemp -d -p "$(dirname "$image")" .install.XXXXXX) \
-                || die "Cannot create a private copy next to $image; keep the release files in a writable directory"
-            trap 'rm -rf -- "$SNAPSHOT"' EXIT
+            prepare_snapshot "$image"
             [ -f "$sums.gpg" ] || die "No SHA256SUMS.gpg next to the manifest"
             cp -- "$sums" "$sums.gpg" "$SNAPSHOT/"
             sums=$SNAPSHOT/SHA256SUMS
