@@ -1,83 +1,71 @@
 #!/usr/bin/env bash
-# Tests the LAN bridge against stand-ins for nmcli, ip and busctl: the addressing of the replaced profile is
-# carried over in one change, a bridge that does not come up is rolled back through the NetworkManager
-# checkpoint, and deleting the bridge brings back the profile recorded when it was created.
-
 set -euo pipefail
-
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
-
-WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/bin" "$WORK/libexec" "$WORK/state"
-cp config/features/base/rootfs/usr/libexec/myosc/bridge-setup "$WORK/libexec/"
-cat > "$WORK/libexec/require-root" << 'STUB'
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp config/features/base/rootfs/usr/libexec/myosc/bridge-setup "$work/"
+export PATH=$work:$PATH STATE_DIR=$work/state LOG=$work/log UPLINK_TIMEOUT=1 OLD=11111111-1111-1111-1111-111111111111
+printf '#!/bin/sh\nexit 0\n' > "$work/require-root"
+cat > "$work/nmcli" <<'STUB'
 #!/usr/bin/env bash
-exit 0
-STUB
-cat > "$WORK/bin/nmcli" << 'STUB'
-#!/usr/bin/env bash
-echo "nmcli $*" >> "$STUB_LOG"
+echo "$*" >> "$LOG"
 case "$*" in
-    "-t -f NAME,DEVICE con show --active") echo "Wired:lo" ;;
-    "-t -f NAME con show") [ ! -e "$STUB_BRIDGE_UP" ] || echo br0 ;;
-    "--get-values connection.uuid connection show Wired") echo 1111-uuid ;;
-    "--get-values ipv4.method connection show Wired") echo manual ;;
-    "--get-values ipv4.addresses connection show Wired") echo 192.0.2.10/24 ;;
-    "--get-values ipv4.gateway connection show Wired") echo 192.0.2.1 ;;
-    "--get-values ipv4.dns connection show Wired") printf '192.0.2.53\n192.0.2.54\n' ;;
-    "--get-values ipv6.method connection show Wired") echo auto ;;
-    --get-values*) echo "" ;;
-    "con up br0") [ -n "${STUB_BRIDGE_FAILS:-}" ] || touch "$STUB_BRIDGE_UP" ;;
-    "con delete br0") rm -f "$STUB_BRIDGE_UP" ;;
-esac
-exit 0
-STUB
-cat > "$WORK/bin/ip" << 'STUB'
-#!/usr/bin/env bash
-case "$*" in
-    "link show br0") [ -e "$STUB_BRIDGE_UP" ] ;;
-    "link show lo") exit 0 ;;
-    "route show default dev lo") echo "default via 192.0.2.1 dev lo" ;;
-    "route show default dev br0") [ ! -e "$STUB_BRIDGE_UP" ] || echo "default via 192.0.2.1 dev br0" ;;
-    "-brief addr show dev br0 up scope global") [ ! -e "$STUB_BRIDGE_UP" ] || echo "br0 UP 192.0.2.10/24" ;;
+    '-g GENERAL.CON-UUID device show lo')
+        if grep -Fxq "con up uuid $OLD" "$LOG" && [ "${FAIL:-}" != wrong-profile ]; then echo "$OLD"; else echo "${PORT:-$OLD}"; fi ;;
+    '-g GENERAL.CON-UUID device show br0') echo "$MASTER" ;;
+    *'--get-values ipv4.method '*) echo manual ;;
+    *'--get-values ipv4.addresses '*) echo 192.0.2.10/24 ;;
+    *'--get-values ipv6.method '*) echo auto ;;
+    "con up uuid $OLD") [ "${FAIL:-}" != restore ] ;;
 esac
 STUB
-cat > "$WORK/bin/busctl" << 'STUB'
+cat > "$work/ip" <<'STUB'
 #!/usr/bin/env bash
-echo "busctl ${*: -4}" >> "$STUB_LOG"
-[[ " $* " != *" CheckpointCreate "* ]] || echo 'o "/org/freedesktop/NetworkManager/Checkpoint/7"'
+case "$*" in
+    'link show br0') exit 1 ;;
+    '-o addr show dev br0 scope global') if [ "${FAIL:-}" = address ]; then echo '1: br0 inet 192.0.2.20/24'; else echo '1: br0 inet 192.0.2.10/24'; fi ;;
+    '-o addr show dev lo scope global') echo '2: lo inet 192.0.2.10/24' ;;
+    '-4 route show default dev '*) echo default ;;
+esac
 STUB
-cat > "$WORK/bin/find" << 'STUB'
+cat > "$work/busctl" <<'STUB'
 #!/usr/bin/env bash
-[ ! -e "$STUB_BRIDGE_UP" ] || echo lo
+echo "$*" >> "$LOG"
+[ "$5" != "${FAIL:-}" ] || exit 1
+if [ "$5" = CheckpointCreate ]; then echo 'o "/org/freedesktop/NetworkManager/Checkpoint/7"'; fi
 STUB
-chmod +x "$WORK"/bin/* "$WORK"/libexec/*
-export PATH=$WORK/bin:$PATH STATE_DIR=$WORK/state STUB_LOG=$WORK/log STUB_BRIDGE_UP=$WORK/bridge-up UPLINK_TIMEOUT=2
-BRIDGE=$WORK/libexec/bridge-setup
-
-fail() { echo "FAIL: $*" >&2; exit 1; }
-logged() { grep --quiet --fixed-strings -- "$1" "$WORK/log"; }
-
-: > "$WORK/log"
-! STUB_BRIDGE_FAILS=1 "$BRIDGE" create --iface=lo > /dev/null 2>&1 || fail "a bridge without an uplink was accepted"
-logged "CheckpointRollback o /org/freedesktop/NetworkManager/Checkpoint/7" || fail "a failed bridge was not rolled back through the checkpoint"
-[ ! -e "$WORK/state/bridge-br0.uplink" ] || fail "a failed bridge left its state behind"
-
-: > "$WORK/log"
-"$BRIDGE" create --iface=lo > /dev/null 2>&1 || fail "the bridge was not created: $(cat "$WORK/log")"
-logged "nmcli connection modify br0 ipv4.method manual ipv4.addresses 192.0.2.10/24 ipv4.gateway 192.0.2.1 ipv4.dns 192.0.2.53,192.0.2.54 ipv6.method auto" \
-    || fail "the static addressing was not carried over in one change: $(grep modify "$WORK/log")"
-[ "$(grep --count "connection modify" "$WORK/log")" -eq 1 ] || fail "the addressing was applied in several steps"
-logged "CheckpointDestroy o /org/freedesktop/NetworkManager/Checkpoint/7" || fail "the checkpoint of a working bridge was not released"
-! logged CheckpointRollback || fail "a working bridge was rolled back"
-[ "$(cat "$WORK/state/bridge-br0.uplink")" = 1111-uuid ] || fail "the replaced profile was not recorded"
-
-: > "$WORK/log"
-"$BRIDGE" delete > /dev/null 2>&1 || fail "the bridge was not deleted"
-logged "nmcli con up uuid 1111-uuid" || fail "the profile of the interface was not brought back by its UUID"
-! logged "con add type ethernet ifname lo con-name lo" || fail "a DHCP profile replaced the recorded one"
-[ ! -e "$WORK/state/bridge-br0.uplink" ] || fail "the state of a deleted bridge was kept"
-
-! "$BRIDGE" create '--name=br0;reboot' > /dev/null 2>&1 || fail "an unsafe bridge name was accepted"
-echo "bridge-setup: ok"
+chmod +x "$work"/*
+state=$STATE_DIR/bridge-br0.uplink
+refused() {
+    : > "$LOG"
+    if bridge-setup "$@" >/dev/null 2>&1; then echo "Unexpected success: $*"; exit 1; fi
+}
+refused create '--name=br0;bad'
+refused delete
+FAIL=CheckpointCreate refused create --iface=lo
+if grep -q 'con add' "$LOG"; then exit 1; fi
+for failure in address CheckpointDestroy; do
+    FAIL=$failure refused create --iface=lo
+    grep -q CheckpointRollback "$LOG"
+    [ ! -e "$state" ]
+done
+: > "$LOG"
+bridge-setup create --iface=lo
+read -r old MASTER PORT iface < "$state"
+export MASTER PORT
+[ "$old:$iface" = "$OLD:lo" ]
+grep -Fxq "connection modify uuid $MASTER ipv4.method manual ipv4.addresses 192.0.2.10/24 ipv6.method auto" "$LOG"
+grep -q CheckpointDestroy "$LOG"
+MASTER=unrelated refused delete
+if grep -q 'con delete' "$LOG"; then exit 1; fi
+for failure in restore wrong-profile CheckpointDestroy; do
+    FAIL=$failure refused delete
+    grep -q CheckpointRollback "$LOG"
+    [ -s "$state" ]
+done
+: > "$LOG"
+bridge-setup delete
+grep -Fxq "con up uuid $OLD" "$LOG"
+grep -Fxq "con delete uuid $PORT uuid $MASTER" "$LOG"
+[ ! -e "$state" ]
+echo 'bridge-setup: ok'
