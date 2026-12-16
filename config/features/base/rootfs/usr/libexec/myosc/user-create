@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Creates a new account. A locked account is never evidence of interrupted creation.
+#
+# Usage: user-create <name> [admin|user]
+#   admin (default)  an administrator: sudo through the wheel group, plus the groups that give direct access
+#                    to input devices, the GPU and virtual machines where they exist
+#   user             an ordinary account, for a person or a workload, with no extra group. A logged-in
+#                    session still reaches the screen, sound and GPU through the access the login grants.
+
+set -euo pipefail
+shopt -s inherit_errexit
+
+readonly ADMIN_GROUPS=(video render input kvm libvirt)
+readonly USERS_DIR=${USERS_DIR:-/srv/users}
+LIBEXEC=$(dirname "$0")
+readonly LIBEXEC
+
+die() {
+    echo "myosc: $*" >&2
+    exit 1
+}
+
+admin_groups() {
+    local group groups=wheel
+    for group in "${ADMIN_GROUPS[@]}"; do
+        ! getent group "$group" > /dev/null || groups+=",$group"
+    done
+    echo "$groups"
+}
+
+main() {
+    local name=${1:-} role=${2:-admin}
+    { [ "$#" -ge 1 ] && [ "$#" -le 2 ]; } || die "usage: user-create <name> [admin|user]"
+    "$LIBEXEC/user-guard" name-valid "$name"
+    case $role in admin | user) ;; *) die "'$role' is not a role: admin or user" ;; esac
+
+    if getent passwd "$name" > /dev/null; then
+        die "$name already exists; refusing to change its password or role"
+    else
+        [ "$?" -eq 2 ] || die "cannot query account records"
+    fi
+    if [ "$role" = admin ]; then
+        useradd --create-home --groups "$(admin_groups)" "$name"
+    else
+        useradd --create-home "$name"
+    fi
+    local uid
+    uid=$(id -u "$name")
+    if [ -e "$USERS_DIR/$uid" ] || [ -L "$USERS_DIR/$uid" ]; then
+        die "$name is still locked: review retained container state for UID $uid before granting access"
+    fi
+    passwd "$name" || die "$name remains locked; verify its identity and groups before running 'passwd $name'"
+
+    [ ! -x "$LIBEXEC/container-user-setup" ] || "$LIBEXEC/container-user-setup" "$name"
+    echo "$name can log in on the console. Add SSH keys to ~$name/.ssh/authorized_keys: SSH takes no passwords."
+    [ "$role" != admin ] || echo "$name can use sudo. Log in as $name and run 'sudo myosc provision' to see what is left to do."
+    [ ! -x "$LIBEXEC/homebrew-setup" ] || echo "To install Homebrew and its tools, log in as $name and run: sudo myosc homebrew"
+}
+
+main "$@"

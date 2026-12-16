@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Installs a newer image into the idle slot. The update is fetched and verified by systemd-sysupdate with
+# the definitions the image ships; nothing passed here can turn the verification off or point it elsewhere.
+#
+# Usage: update [<version>]
+#   (none)     the newest version of the feed
+#   <version>  that version, which must be newer than the running one: going back is `myosc rollback`
+#
+# A default boot entry pinned by `rollback pin` is released after a successful installation, so the new
+# version boots next.
+
+set -euo pipefail
+shopt -s inherit_errexit
+
+readonly OS_RELEASE=${OS_RELEASE:-/usr/lib/os-release}
+readonly VERSION_PATTERN='^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}(-(beta|rc)\.[0-9]+)?$'
+LIBEXEC=$(dirname "$0")
+readonly LIBEXEC
+
+die() {
+    echo "myosc: $*" >&2
+    exit 1
+}
+
+running_version() {
+    # shellcheck source=/dev/null
+    (. "$OS_RELEASE" && echo "$IMAGE_VERSION")
+}
+
+is_newer() {
+    [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort --version-sort | tail -n 1)" = "$1" ]
+}
+
+# newest_installed: the newest version the slots hold, which sysupdate calls the current one. Listing also
+# asks the feed, so an unreachable feed fails here, before anything is written.
+newest_installed() {
+    local listing
+    listing=$("$LIBEXEC/sysupdate" list --json=short 2> /dev/null) || die "cannot read the installed versions or reach the update feed"
+    jq --exit-status --raw-output '.current' <<< "$listing" || die "cannot tell which version is installed"
+}
+
+main() {
+    local wanted=${1:-} running before after
+    [ "$#" -le 1 ] || die "usage: update [<version>]"
+    running=$(running_version)
+    if [ -n "$wanted" ]; then
+        [[ $wanted =~ $VERSION_PATTERN ]] || die "'$wanted' is not a version"
+        is_newer "$wanted" "$running" || die "$wanted is not newer than the running $running; use 'myosc rollback' to go back"
+    fi
+    "$LIBEXEC/esp-check"
+    before=$(newest_installed)
+    "$LIBEXEC/sysupdate" update ${wanted:+"$wanted"}
+    after=$(newest_installed)
+    if ! is_newer "$after" "$before"; then
+        echo "No newer version was installed; $running keeps running."
+        return
+    fi
+    bootctl set-default "" || die "$after is installed, but a pinned boot entry could not be released: run 'myosc rollback unpin'"
+    echo "Reboot to run $after. Check it with 'myosc status'."
+}
+
+main "$@"

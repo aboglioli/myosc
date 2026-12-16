@@ -41,4 +41,30 @@ printf 'escape\n' > "$WORK/reset.queue"
 "$APPLIER" > /dev/null
 [ -f "$WORK/outside/file" ] || fail "removing a symlink followed it"
 [ ! -L "$WORK/etc/escape" ] || fail "the symlink itself was not reset"
+
+mkdir -p "$WORK/etc/locked"
+echo changed > "$WORK/etc/locked/file"
+echo changed > "$WORK/etc/hosts"
+chmod 500 "$WORK/etc/locked"
+printf 'locked/file\nhosts\n' > "$WORK/reset.queue"
+"$APPLIER" > /dev/null 2>&1 || fail "a failed removal must not fail the boot"
+chmod 700 "$WORK/etc/locked"
+[ ! -e "$WORK/etc/hosts" ] || fail "a failed removal stopped the other resets"
+[ "$(cat "$WORK/reset.queue")" = locked/file ] || fail "a path that could not be removed must stay queued"
+"$APPLIER" > /dev/null
+{ [ ! -e "$WORK/etc/locked/file" ] && [ ! -e "$WORK/reset.queue" ]; } || fail "the kept path was not reset at the next attempt"
+
+LISTER=$PWD/config/features/base/rootfs/usr/libexec/myosc/etc-list
+rm -rf "${WORK:?}/etc" "${WORK:?}/factory"
+mkdir -p "$WORK/etc/ssh" "$WORK/factory/ssh"
+echo default > "$WORK/factory/hosts"
+echo default > "$WORK/factory/ssh/sshd_config"
+ln -s target "$WORK/factory/link"
+echo mine > "$WORK/etc/hosts"
+echo default > "$WORK/etc/ssh/sshd_config"
+echo mine > "$WORK/etc/machine-id"
+ln -s elsewhere "$WORK/etc/link"
+listing=$(FACTORY=$WORK/factory "$LISTER")
+expected=$(printf '%-8s %s\n' changed hosts changed link local machine-id same ssh/sshd_config)
+[ "$listing" = "$expected" ] || fail "etc-list reported: $listing"
 echo "etc-reset: ok"

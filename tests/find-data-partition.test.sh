@@ -19,7 +19,10 @@ cat > "$WORK/bin/lsblk" <<'STUB'
 case " $* " in
     *" PATH,PARTUUID "*) awk '{ print $1, $4 }' "$FIXTURE" ;;
     *" PATH,PARTTYPE "*) awk -v disk="${*: -1}" '$2 == disk { print $1, $3 }' "$FIXTURE" ;;
-    *" PKNAME "*) awk -v path="${*: -1}" '$1 == path { print $2 }' "$FIXTURE" ;;
+    *" PKNAME "*)
+        # Without --nodeps, lsblk lists the device mapped on top of a partition before the partition.
+        [[ " $* " == *" --nodeps "* ]] || echo "${*: -1}"
+        awk -v path="${*: -1}" '$1 == path { print $2 }' "$FIXTURE" ;;
 esac
 STUB
 chmod +x "$WORK/bin/lsblk"

@@ -8,8 +8,17 @@ Features. One directory per capability; `base` is always part of the image, the 
                        {{IMAGE_ARCH}}, {{RELEASE_URL}} and {{FEDORA_RELEASE}} are filled in
     kernel-module.sh   recipe for an out-of-tree kernel module (below)
     cmdline.txt        kernel arguments added to the UKI command line
+    conflicts.txt      features that cannot be in the same image as this one
 
-Every file is optional, so a new feature is a new directory. Services a feature wants enabled go in its own
+A feature name is lowercase words joined by hyphens. `FEATURES` takes names only, never paths, and a variant file
+holds exactly one `FEATURES="a b c"` line. `just check` enforces all three.
+
+Every file is optional, so a new feature is a new directory.
+
+Operator recipes go in `rootfs/usr/share/myosc/just/NN-<name>.just`. A recipe that takes an argument passes it to a
+script as `"$1"` or `"$@"` (or declares it `$name` and uses `"$name"`); `{{name}}` in a recipe body is refused by
+`just check`, because the value would be parsed as shell text. A unit that must hold a boot back until it is
+healthy ships an executable in `rootfs/usr/lib/myosc/health.d/`. Services a feature wants enabled go in its own
 `rootfs/usr/lib/systemd/system-preset/60-<name>.preset`; systemd merges the presets of all features.
 
 Out-of-tree kernel modules, one recipe per module set.

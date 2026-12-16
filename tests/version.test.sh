@@ -22,6 +22,16 @@ assert_rejected() {
 assert_accepted 2026.12.13.01
 assert_accepted 2026.12.13.01-rc.1
 assert_accepted 2026.12.13.01-beta.1
+assert_accepted 2028.02.29.01
+assert_accepted 2026.12.13.99-beta.9
+assert_rejected 2026.02.29.01
+assert_rejected 2026.13.01.01
+assert_rejected 2026.00.10.01
+assert_rejected 2026.12.32.01
+assert_rejected 2026.12.13.01-rc.
+assert_rejected 2026.12.13.01-rc.1-rc.2
+assert_rejected 2026.12.13.01-beta.10
+assert_rejected ' 2026.12.13.01'
 assert_rejected dev
 assert_rejected v2026.12.13.01
 assert_rejected 2026.12.13

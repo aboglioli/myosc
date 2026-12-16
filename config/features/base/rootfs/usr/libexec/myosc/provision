@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Shows what is left to do before this host is ready for use, in the order to do it, with the command for
+# each step. It changes nothing: every step is a command the operator runs and confirms. A freshly installed
+# system has a root password from a credential or none, and a data volume that the public bootstrap key
+# opens; until the steps are done, anyone who holds the disk can read it.
+#
+# Usage: provision          print the checklist; exits 1 while a step is open
+#        provision --motd   write the open steps to /run/motd.d, for the login message
+# Environment: MOTD_FILE (default /run/motd.d/10-myosc-provision)
+
+set -uo pipefail
+
+readonly MOTD_FILE=${MOTD_FILE:-/run/motd.d/10-myosc-provision}
+LIBEXEC=$(dirname "$0")
+readonly LIBEXEC
+open_steps=()
+
+step() {
+    local state=$1 description=$2 command=${3:-}
+    if [ "$state" = ready ]; then
+        printf '[done] %s\n' "$description"
+    else
+        printf '[todo] %s\n         %s\n' "$description" "$command"
+        open_steps+=("$description: $command")
+    fi
+}
+
+check_administrator() {
+    local administrators
+    administrators=$("$LIBEXEC/user-guard" administrators 2> /dev/null | paste -sd' ' -)
+    if [ -n "$administrators" ]; then
+        step ready "an administrator can log in ($administrators)"
+    else
+        step open "create an administrator account" "sudo myosc user-create <name>"
+    fi
+}
+
+check_containers() {
+    local user state
+    [ -x "$LIBEXEC/container-user-setup" ] || return 0
+    for user in $("$LIBEXEC/user-guard" administrators 2> /dev/null); do
+        state=open
+        if "$LIBEXEC/container-user-setup" "$user" --check >/dev/null 2>&1; then state=ready; fi
+        step "$state" "$user can run rootless system containers" "sudo myosc container-user-setup $user"
+    done
+}
+
+check_data_volume() {
+    local device state
+    if ! device=$("$LIBEXEC/data-device" 2> /dev/null) || ! state=$("$LIBEXEC/bootstrap-key-state" "$device" 2> /dev/null); then
+        step open "the data volume could not be checked" "sudo myosc security-check"
+    elif [ "$state" = retired ]; then
+        if "$LIBEXEC/data-seal" --check >/dev/null 2>&1; then
+            step ready "bootstrap retired, TPM unlock verified and recovery enrolled"
+        else
+            step open "TPM unlock or recovery enrollment could not be verified" "sudo myosc security-check"
+        fi
+    else
+        step open "seal the data volume: the public bootstrap key still opens it" "sudo myosc data-seal"
+    fi
+}
+
+check_root() {
+    case "$(passwd --status root 2> /dev/null | cut -d' ' -f2)" in
+        L | LK) step ready "root is locked" ;;
+        *) step open "lock root, from the administrator's own account" "sudo myosc root-lock" ;;
+    esac
+}
+
+main() {
+    local mode=${1:-}
+    [ "$(id -u)" -eq 0 ] || { echo "myosc: run this with sudo" >&2; exit 2; }
+    check_administrator
+    check_containers
+    check_data_volume
+    check_root
+    if [ "$mode" = --motd ]; then
+        mkdir -p "$(dirname "$MOTD_FILE")"
+        if [ "${#open_steps[@]}" -eq 0 ]; then
+            rm -f "$MOTD_FILE"
+        else
+            { echo "This host is not ready for use yet. Run 'sudo myosc provision' to see what is left:"; printf '  - %s\n' "${open_steps[@]}"; } > "$MOTD_FILE"
+        fi
+        exit 0
+    fi
+    if [ "${#open_steps[@]}" -eq 0 ]; then
+        echo "Nothing left to do. 'sudo myosc security-check' verifies the result."
+        exit 0
+    fi
+    exit 1
+}
+
+main "$@"

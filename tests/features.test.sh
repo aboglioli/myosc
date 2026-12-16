@@ -29,4 +29,17 @@ if (feature_files packages.txt missing) > /dev/null 2>&1; then
     echo "FAIL unknown feature: feature_files must fail" >&2
     exit 1
 fi
+for unsafe in ../alpha alpha/ 'alpha beta' Alpha .; do
+    if (selected_features "$unsafe") > /dev/null 2>&1; then
+        echo "FAIL: '$unsafe' was accepted as a feature name" >&2
+        exit 1
+    fi
+done
+mkdir -p "$FEATURES_DIR/gamma"
+echo alpha > "$FEATURES_DIR/gamma/conflicts.txt"
+if (selected_features gamma alpha) > /dev/null 2>&1; then
+    echo "FAIL: conflicting features were combined" >&2
+    exit 1
+fi
+assert_equal "base gamma" "$(selected_features gamma | tr '\n' ' ' | sed 's/ $//')" "a feature with a conflict stands alone"
 echo "features: ok"

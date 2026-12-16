@@ -6,7 +6,8 @@
 
 set -uo pipefail
 
-readonly BOOTSTRAP_KEY=/usr/share/myosc/keys/data.key
+LIBEXEC=$(dirname "$0")
+readonly LIBEXEC
 readonly SECURE_BOOT_VARIABLE=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
 status=0
 
@@ -30,7 +31,7 @@ check_verity() {
         bad "verity signatures not required"
     fi
     local mapping
-    mapping=$(veritysetup status root 2> /dev/null)
+    mapping=$(LC_ALL=C veritysetup status root 2> /dev/null)
     if grep --quiet 'type: *VERITY' <<< "$mapping"; then
         ok "the root is a dm-verity device"
     else
@@ -51,14 +52,11 @@ check_lockdown() {
 }
 
 check_bootstrap_key() {
-    local device answer
-    device=$("$(dirname "$0")/data-device" 2> /dev/null) || { bad "cannot find the data volume's device"; return; }
-    if answer=$(cryptsetup open --test-passphrase --key-file "$BOOTSTRAP_KEY" "$device" 2>&1); then
-        bad "the bootstrap key still unlocks $device: run 'myosc data-seal'"
-    elif grep --quiet 'No key available' <<< "$answer"; then
-        ok "the bootstrap key no longer unlocks the data volume"
+    local state
+    if state=$("$LIBEXEC/data-seal" --check 2>&1); then
+        ok "$state"
     else
-        bad "cannot test the bootstrap key on $device: $answer"
+        bad "data seal: $state"
     fi
 }
 
@@ -71,11 +69,14 @@ check_root_account() {
     esac
 }
 
-check_esp_key() {
-    if [ -e /efi/keys/data.key ]; then
+check_esp() {
+    local answer
+    if ! answer=$("$LIBEXEC/esp-check" 2>&1); then
+        bad "the boot partition cannot be checked: ${answer#myosc: }"
+    elif [ -e /efi/keys/data.key ]; then
         bad "the bootstrap key is on the unencrypted ESP: rm -f /efi/keys/data.key"
     else
-        ok "no bootstrap key on the ESP"
+        ok "/efi is the boot partition and holds no bootstrap key"
     fi
 }
 
@@ -113,7 +114,7 @@ main() {
     check_lockdown
     check_bootstrap_key
     check_root_account
-    check_esp_key
+    check_esp
     check_authselect
     check_failed_units
     check_btrfs_errors

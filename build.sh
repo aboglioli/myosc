@@ -38,8 +38,8 @@ source scripts/lib/version.sh
 source scripts/lib/features.sh
 
 readonly KEYS_DIR=keys
-readonly OUTPUT_DIR=out
 readonly VERSION=${MYOSC_VERSION:-$(date -u +%Y.%m.%d).01}
+readonly OUTPUT_DIR=out/builds/$VARIANT/$VERSION
 readonly SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date -u +%s)}
 if [ "$VARIANT" = custom ]; then
     readonly FEATURES=${FEATURES:-}
@@ -94,17 +94,40 @@ create_keys() {
     chmod 600 "$KEYS_DIR"/*.key
 }
 
+# keys_identity: one value that changes when any key the build mounts as a secret changes. A secret is not
+# part of what the build cache compares, so without it a build after a key change would reuse steps signed
+# with the old keys. It is made of public values only: the certificate, the public half of the TPM policy
+# key and the checksum of the bootstrap key, which every image publishes anyway.
+keys_identity() {
+    {
+        openssl x509 -in "$KEYS_DIR/boot.crt" -noout -fingerprint -sha256
+        openssl pkey -in "$KEYS_DIR/pcr.key" -pubout
+        sha256sum < "$KEYS_DIR/data.key"
+    } | sha256sum | cut -d' ' -f1
+}
+
+# base_image_digest: the digest of the Fedora image the build starts from, recorded in the build manifest.
+base_image_digest() {
+    local image=registry.fedoraproject.org/fedora:$FEDORA_RELEASE
+    podman pull --quiet "$image" > /dev/null || die "Cannot pull $image" || return 1
+    podman image inspect --format '{{.Digest}}' "$image"
+}
+
 podman_build() {
-    local target=$1
+    local target=$1 base_digest keys
     shift
+    keys=$(keys_identity) || exit 1
     # shellcheck disable=SC2086
     selected_features $FEATURES > /dev/null || exit 1
+    base_digest=$(base_image_digest) || exit 1
     podman build \
+        --build-arg "BASE_IMAGE_DIGEST=$base_digest" \
+        --build-arg "KEYS_IDENTITY=$keys" \
         --security-opt label=disable \
         --build-arg "FEDORA_RELEASE=$FEDORA_RELEASE" \
         --build-arg "VERSION=$VERSION" \
         --build-arg "VARIANT=$VARIANT" \
-        --build-arg "GIT_REVISION=$(git rev-parse HEAD 2> /dev/null || echo unknown)" \
+        --build-arg "GIT_REVISION=${GITHUB_SHA:-$(git rev-parse HEAD 2> /dev/null || echo unknown)}" \
         --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
         --build-arg "FEATURES=$FEATURES" \
         --build-arg "EXTRA_CMDLINE=$EXTRA_CMDLINE" \
@@ -127,8 +150,14 @@ main() {
             podman_build "$command" --tag "$IMAGE_NAME-$VARIANT-$command"
             ;;
         image)
+            [ ! -e "$OUTPUT_DIR" ] || die "$OUTPUT_DIR exists: choose a new MYOSC_VERSION or move the old build"
             create_keys
-            podman_build artifacts --output "type=local,dest=$OUTPUT_DIR"
+            mkdir -p "out/builds/$VARIANT"
+            temporary=$(mktemp -d "out/builds/$VARIANT/.building.XXXXXX")
+            trap 'rm -rf -- "$temporary"' EXIT
+            podman_build artifacts --output "type=local,dest=$temporary"
+            mv -T "$temporary" "$OUTPUT_DIR"
+            echo "Artifacts: $OUTPUT_DIR"
             ;;
         *) usage ;;
     esac

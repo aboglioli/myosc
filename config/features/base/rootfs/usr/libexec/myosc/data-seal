@@ -1,90 +1,124 @@
 #!/usr/bin/env bash
 # Moves the encrypted data volume from the public bootstrap key to a TPM2 slot and a recovery key, then
-# removes the bootstrap key slot. Safe to run again after an interruption: every step first checks what
-# is already enrolled, and the bootstrap slot is only removed when two independent ways to unlock remain.
+# removes every key slot the bootstrap key opens. Safe to run again after an interruption: every step first
+# checks what is already enrolled, and the bootstrap key is only removed after the TPM2 slot was proven to
+# open the volume without it and the recovery key was typed back or confirmed as stored.
 #
 # Usage: data-seal    (as root, in a terminal)
 
 set -euo pipefail
+shopt -s inherit_errexit
 
 readonly BOOTSTRAP_KEY=/usr/share/myosc/keys/data.key
-readonly TEST_MAPPING=myosc-seal-test
+readonly MAX_BOOTSTRAP_SLOTS=8
+LIBEXEC=$(dirname "$0")
+readonly LIBEXEC
 
 die() {
     echo "myosc: $*" >&2
     exit 1
 }
 
-bootstrap_slot() {
-    local device=$1 answer
-    if answer=$(cryptsetup open --test-passphrase --verbose --key-file "$BOOTSTRAP_KEY" "$device" 2>&1); then
-        sed -n 's/^Key slot \([0-9]*\) unlocked\.$/\1/p' <<< "$answer"
-        return 0
-    fi
-    grep --quiet 'No key available' <<< "$answer" || die "cannot test the bootstrap key on $device: $answer"
-    return 0
-}
-
 has_enrollment() {
-    local device=$1 type=$2
-    systemd-cryptenroll "$device" | awk -v type="$type" '$2 == type { found = 1 } END { exit !found }'
+    local device=$1 type=$2 listing
+    listing=$(LC_ALL=C systemd-cryptenroll "$device") || die "cannot list the key slots of $device"
+    awk -v type="$type" '$2 == type { found = 1 } END { exit !found }' <<< "$listing"
 }
 
 enroll_tpm() {
     local device=$1
-    has_enrollment "$device" tpm2 && return
+    if has_enrollment "$device" tpm2; then return; fi
     systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs= --tpm2-public-key-pcrs=11 \
-        --unlock-key-file="$BOOTSTRAP_KEY" "$device"
+        --unlock-key-file="$BOOTSTRAP_KEY" "$device" || die "cannot enroll the TPM2 on $device; the bootstrap key stays"
 }
 
-verify_tpm_unlock() {
-    local device=$1
-    /usr/lib/systemd/systemd-cryptsetup attach "$TEST_MAPPING" "$device" - luks,tpm2-device=auto,headless=yes,readonly \
-        || die "the TPM2 slot does not unlock the volume; the bootstrap key stays"
-    cryptsetup close "$TEST_MAPPING"
+# tpm_slot <device>: the key slot that the TPM2 token alone opens in the current boot state; fails when it
+# opens none. The volume is in use, and a volume in use cannot be opened a second time, so the token is
+# tested without creating a mapping.
+tpm_slot() {
+    local device=$1 answer
+    answer=$(LC_ALL=C cryptsetup open --test-passphrase --verbose --token-only --token-type systemd-tpm2 "$device" 2>&1) \
+        || die "the TPM2 slot does not unlock the volume"
+    [[ $answer =~ Key\ slot\ ([0-9]+)\ unlocked ]] || die "cannot tell which key slot the TPM2 opens on $device"
+    echo "${BASH_REMATCH[1]}"
 }
 
 confirm_stored() {
     local answer
     read -r -p "Type 'stored' once the recovery key is saved off this machine: " answer
-    [ "$answer" = stored ] || die "not confirmed; the bootstrap key stays"
+    [ "$answer" = stored ] || die "not confirmed; the bootstrap key stays. Run 'myosc data-seal' again for a new recovery key"
 }
 
+# slot_of_key <device>: the key slot that the key on stdin opens; fails when it opens none.
+slot_of_key() {
+    local device=$1 answer
+    answer=$(LC_ALL=C cryptsetup open --test-passphrase --verbose --disable-external-tokens --key-file - "$device" 2>&1) || return 1
+    [[ $answer =~ Key\ slot\ ([0-9]+)\ unlocked ]] || return 1
+    echo "${BASH_REMATCH[1]}"
+}
+
+new_recovery_key() {
+    local device=$1 key
+    key=$(systemd-cryptenroll --recovery-key --unlock-key-file="$BOOTSTRAP_KEY" "$device" 2> /dev/null) \
+        || die "cannot enroll a recovery key on $device"
+    printf '\nRecovery key, shown once:\n\n    %s\n\n' "$key" >&2
+    confirm_stored
+    printf '%s' "$key"
+}
+
+# recovery_key <device> <bootstrap-slot>: prints a recovery key that was proven to open the volume through a
+# slot of its own. A recovery key enrolled by an interrupted run, that nobody wrote down, is replaced.
 recovery_key() {
-    local device=$1 slot=$2 key
+    local device=$1 bootstrap_slot=$2 key slot
     if has_enrollment "$device" recovery; then
-        read -r -s -p "Recovery key (it authorizes removing the bootstrap slot): " key
+        echo "A recovery key is already enrolled on $device." >&2
+        read -r -s -p "Enter it, or press Enter to replace it with a new one: " key
         echo >&2
+        if [ -z "$key" ]; then
+            systemd-cryptenroll --wipe-slot=recovery --unlock-key-file="$BOOTSTRAP_KEY" "$device" > /dev/null \
+                || die "cannot remove the old recovery key from $device"
+            key=$(new_recovery_key "$device")
+        fi
     else
-        key=$(systemd-cryptenroll --recovery-key --unlock-key-file="$BOOTSTRAP_KEY" "$device" 2> /dev/null) \
-            || die "cannot enroll a recovery key on $device"
-        printf '\nRecovery key, shown once:\n\n    %s\n\n' "$key" >&2
-        confirm_stored
+        key=$(new_recovery_key "$device")
     fi
-    printf '%s' "$key" | cryptsetup open --test-passphrase --key-file - "$device" 2> /dev/null \
-        || die "that key does not unlock the volume"
-    [ "$(printf '%s' "$key" | cryptsetup open --test-passphrase --verbose --key-file - "$device" 2>&1 | sed -n 's/^Key slot \([0-9]*\) unlocked\.$/\1/p')" != "$slot" ] \
-        || die "that key is the bootstrap key, not a recovery key"
+    slot=$(printf '%s' "$key" | slot_of_key "$device") || die "that key does not unlock the volume; the bootstrap key stays"
+    [ "$slot" != "$bootstrap_slot" ] || die "that key is the bootstrap key, not a recovery key"
     printf '%s' "$key"
 }
 
 main() {
-    local device slot key
+    local device state key tpm recovery slot removed=0
     [ "$(id -u)" -eq 0 ] || die "run this with sudo"
-    if [ ! -t 0 ] || [ ! -t 2 ]; then die "run this in a terminal: it shows a recovery key that must be written down"; fi
-    device=$("$(dirname "$0")/data-device")
-    slot=$(bootstrap_slot "$device")
-    if [ -z "$slot" ]; then
+    case ${1:-} in
+        --check) ;;
+        '') if [ ! -t 0 ] || [ ! -t 2 ]; then die "run this in a terminal: it shows a recovery key that must be written down"; fi ;;
+        *) die 'usage: data-seal [--check]' ;;
+    esac
+    device=$("$LIBEXEC/data-device")
+    state=$("$LIBEXEC/bootstrap-key-state" "$device")
+    if [ "$state" = retired ]; then
         has_enrollment "$device" tpm2 || die "the bootstrap key is gone but no TPM2 slot exists on $device"
-        echo "The bootstrap key no longer unlocks $device; nothing to do."
+        has_enrollment "$device" recovery || die "no recovery slot on $device; arrange independent recovery before rebooting"
+        tpm_slot "$device" > /dev/null
+        echo "Bootstrap retired, TPM unlock verified and recovery enrolled on $device; nothing to do."
         return
     fi
 
+    [ "${1:-}" != --check ] || die 'the bootstrap key still opens the volume'
     enroll_tpm "$device"
-    verify_tpm_unlock "$device"
-    key=$(recovery_key "$device" "$slot")
-    printf '%s' "$key" | cryptsetup luksKillSlot --batch-mode --key-file - "$device" "$slot"
-    [ -z "$(bootstrap_slot "$device")" ] || die "the bootstrap key still unlocks $device"
+    tpm=$(tpm_slot "$device")
+    key=$(recovery_key "$device" "${state#slot }")
+    recovery=$(printf '%s' "$key" | slot_of_key "$device") || die "the recovery key no longer unlocks $device; the bootstrap key stays"
+    while [ "$state" != retired ]; do
+        slot=${state#slot }
+        [ "$removed" -lt "$MAX_BOOTSTRAP_SLOTS" ] || die "the bootstrap key still unlocks $device after removing $removed slots"
+        if [ "$slot" = "$tpm" ] || [ "$slot" = "$recovery" ]; then die "slot $slot is the TPM2 or the recovery slot; refusing to remove it"; fi
+        printf '%s' "$key" | cryptsetup luksKillSlot --batch-mode --key-file - "$device" "$slot"
+        removed=$((removed + 1))
+        state=$("$LIBEXEC/bootstrap-key-state" "$device")
+    done
+    [ "$(tpm_slot "$device")" = "$tpm" ] || die "the TPM2 slot changed while sealing $device"
     echo "$device now unlocks through the TPM2 slot or the recovery key."
 }
 

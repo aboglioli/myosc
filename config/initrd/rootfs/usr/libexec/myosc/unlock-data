@@ -1,18 +1,34 @@
 #!/usr/bin/env bash
-# Opens the encrypted data partition of the booted disk as /dev/mapper/data: first with the bootstrap
-# key, which only a freshly installed system still accepts, then through the TPM2 slot, then with a
-# passphrase or the recovery key typed at the console.
+# Opens the encrypted data partition of the booted disk as /dev/mapper/data. The two unattended ways are
+# tried first and never ask anything: the bootstrap key, which only a freshly installed system still
+# accepts, then the TPM2 slot. Only when both fail is a passphrase or the recovery key asked for at the
+# console, so a sealed host boots without a prompt and a host whose TPM refuses still can be recovered.
+#
+# Environment: BOOTSTRAP_KEY, CRYPTSETUP_ATTACH, FIND_DATA_PARTITION (paths, for tests)
 
 set -euo pipefail
 
-readonly BOOTSTRAP_KEY=/usr/share/myosc/keys/data.key
-readonly CRYPTSETUP=/usr/lib/systemd/systemd-cryptsetup
+readonly BOOTSTRAP_KEY=${BOOTSTRAP_KEY:-/usr/share/myosc/keys/data.key}
+readonly CRYPTSETUP_ATTACH=${CRYPTSETUP_ATTACH:-/usr/lib/systemd/systemd-cryptsetup}
+readonly FIND_DATA_PARTITION=${FIND_DATA_PARTITION:-$(dirname "$0")/find-data-partition}
+
+say() {
+    echo "myosc: $*"
+}
 
 main() {
     local device
-    device=$("$(dirname "$0")/find-data-partition")
-    "$CRYPTSETUP" attach data "$device" "$BOOTSTRAP_KEY" luks,discard && return
-    "$CRYPTSETUP" attach data "$device" - luks,discard,tpm2-device=auto
+    device=$("$FIND_DATA_PARTITION")
+    if [ -r "$BOOTSTRAP_KEY" ] && "$CRYPTSETUP_ATTACH" attach data "$device" "$BOOTSTRAP_KEY" luks,discard,headless=yes,tries=1 > /dev/null 2>&1; then
+        say "the data partition opened with the bootstrap key; run 'myosc data-seal' to replace it"
+        return
+    fi
+    if "$CRYPTSETUP_ATTACH" attach data "$device" - luks,discard,tpm2-device=auto,headless=yes,tries=1 > /dev/null 2>&1; then
+        say "the data partition opened through the TPM2 slot"
+        return
+    fi
+    say "the TPM2 slot did not open the data partition; enter a passphrase or the recovery key"
+    "$CRYPTSETUP_ATTACH" attach data "$device" - luks,discard
 }
 
 main

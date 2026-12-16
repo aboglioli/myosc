@@ -8,6 +8,8 @@
 # Nothing is configured: the initrd is built once and cannot carry a crypttab, and the host's /etc lives on the
 # pool this script assembles. Each container is tried with the bootstrap key, then the TPM2 slot, and what
 # remains is opened with one passphrase or recovery key typed at the console, asked once for all of them.
+# Nothing is asked while the pool is already complete: a disk that merely carries the label, and that no
+# unattended key opens, is then left alone instead of holding up the boot with a prompt.
 # A container that opens but holds another btrfs filesystem is closed again: only members of this pool stay.
 #
 # Environment: WAIT_SECONDS (default 120), PASSPHRASE_ATTEMPTS (default 3), BOOTSTRAP_KEY,
@@ -53,7 +55,7 @@ candidates() {
 }
 
 pool_uuid() {
-    lsblk --raw --noheadings --output UUID "$1" 2> /dev/null | head -n1
+    lsblk --nodeps --raw --noheadings --output UUID "$1" 2> /dev/null
 }
 
 try_key_then_tpm() {
@@ -87,6 +89,7 @@ open_with_passphrase() {
         read -r device name <<< "$entry"
         if try_passphrase "$device" "$name"; then
             say "$name opened with the passphrase"
+            keep_only_pool_members "$name"
         else
             still_locked+=("$entry")
         fi
@@ -105,6 +108,7 @@ keep_only_pool_members() {
     abandoned[$name]=1
 }
 
+# open_new_candidates: opens what needs no question; what stays closed is left in locked.
 open_new_candidates() {
     local device name opened=()
     locked=()
@@ -116,42 +120,52 @@ open_new_candidates() {
             locked+=("$device $name")
         fi
     done < <(candidates)
-
-    if [ "${#locked[@]}" -gt 0 ]; then
-        if [ -n "$passphrase" ]; then
-            open_with_passphrase
-        fi
-        while [ "${#locked[@]}" -gt 0 ] && ask_passphrase; do
-            open_with_passphrase
-        done
-        for name in "${locked[@]##* }"; do
-            say "$name could not be opened; it is skipped"
-            abandoned[$name]=1
-        done
+    if [ "${#locked[@]}" -gt 0 ] && [ -n "$passphrase" ]; then
+        open_with_passphrase
     fi
-
     for name in "${opened[@]}"; do
         keep_only_pool_members "$name"
     done
+    register_members
+}
+
+ask_for_locked() {
+    local name
+    while [ "${#locked[@]}" -gt 0 ] && ask_passphrase; do
+        open_with_passphrase
+    done
+    for name in "${locked[@]##* }"; do
+        say "$name could not be opened; it is skipped"
+        abandoned[$name]=1
+    done
+    locked=()
+    register_members
+}
+
+register_members() {
     udevadm settle
     btrfs device scan > /dev/null 2>&1 || true
 }
 
-main() {
-    local waited=0
-    [ -b "$PRIMARY" ] || [ -e "$PRIMARY" ] || { say "$PRIMARY is not open: unlock the booted disk's data partition first"; exit 1; }
+pool_is_complete() {
+    btrfs device ready "$PRIMARY" > /dev/null 2>&1
+}
 
+main() {
+    [ -b "$PRIMARY" ] || [ -e "$PRIMARY" ] || { say "$PRIMARY is not open: unlock the booted disk's data partition first"; exit 1; }
+    SECONDS=0
     while true; do
         open_new_candidates
-        if btrfs device ready "$PRIMARY" > /dev/null 2>&1; then
-            return 0
+        pool_is_complete && return 0
+        if [ "${#locked[@]}" -gt 0 ]; then
+            ask_for_locked
+            pool_is_complete && return 0
         fi
-        if [ "$waited" -ge "$WAIT_SECONDS" ]; then
+        if [ "$SECONDS" -ge "$WAIT_SECONDS" ]; then
             say "the btrfs pool is incomplete after ${WAIT_SECONDS}s: a member disk is missing or could not be opened"
             exit 1
         fi
         sleep 2
-        waited=$((waited + 2))
     done
 }
 

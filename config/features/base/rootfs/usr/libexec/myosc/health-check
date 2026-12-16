@@ -3,7 +3,9 @@
 # as successful; while it fails the boot stays on trial and the boot loader falls back to the previous
 # image when the attempts run out.
 #
-# The base checks are built in. Features and hosts add executables to the health directories; each must
+# The base checks are built in: the root is the read-only sealed image on a verified dm-verity device, the
+# state is mounted from the unlocked data volume with /etc as its overlay, /efi is the partition this system
+# booted from, and SELinux enforces. A check that cannot be carried out fails. Features and hosts add executables to the health directories; each must
 # exit 0 when the system does what its role requires (for example: the management service answers
 # locally). A check must not depend on a remote service.
 #
@@ -14,6 +16,8 @@ set -uo pipefail
 
 readonly HEALTH_DIRS=${HEALTH_DIRS:-/usr/lib/myosc/health.d:/etc/myosc/health.d}
 readonly CHECK_TIMEOUT=60
+LIBEXEC=$(dirname "$0")
+readonly LIBEXEC
 failures=0
 
 fail() {
@@ -21,16 +25,47 @@ fail() {
     failures=$((failures + 1))
 }
 
-check_mounts() {
-    local target
-    for target in /var /etc /efi; do
-        findmnt --noheadings "$target" > /dev/null 2>&1 || fail "$target is not mounted"
-    done
-    [ "$(findmnt --noheadings --output FSTYPE /)" = erofs ] || fail "the root is not the sealed image"
+# mount_field <target> <column>: one column of the mount on exactly that target; fails when nothing is mounted there.
+mount_field() {
+    findmnt --noheadings --mountpoint "$1" --output "$2" 2> /dev/null
 }
 
-check_root_is_verified() {
-    veritysetup status root > /dev/null 2>&1 || fail "the root is not on a dm-verity device"
+# The root must be the sealed image, read-only, on the dm-verity device the kernel verified.
+check_root() {
+    local status
+    [ "$(mount_field / FSTYPE)" = erofs ] || fail "the root is not the sealed image"
+    [ "$(mount_field / SOURCE)" = /dev/mapper/root ] || fail "the root is not on the verified device"
+    [[ ,$(mount_field / OPTIONS), == *,ro,* ]] || fail "the root is writable"
+    status=$(LC_ALL=C veritysetup status root 2> /dev/null) || { fail "the root is not on a dm-verity device"; return; }
+    { [[ $status =~ type:\ +VERITY ]] && [[ $status =~ status:\ +verified ]]; } || fail "the dm-verity device of the root is not verified"
+}
+
+# The state must come from the unlocked data volume, and /etc must be the overlay over it.
+check_state() {
+    local target source expected options layer
+    for target in /var /home /srv /.etc; do
+        source=$(mount_field "$target" SOURCE) || { fail "$target is not mounted"; continue; }
+        [ "${source%%\[*}" = /dev/mapper/data ] || fail "$target is on $source, not on the data volume"
+        expected=${target/\/.etc//etc}
+        [ "$(mount_field "$target" FSTYPE)" = btrfs ] || fail "$target is not Btrfs"
+        [ "$(mount_field "$target" FSROOT)" = "$expected" ] || fail "wrong subvolume at $target"
+    done
+    [ "$(mount_field /etc FSTYPE)" = overlay ] || fail "/etc is not the overlay of the image and this host"
+    options=$(mount_field /etc OPTIONS)
+    for layer in lowerdir=/usr/share/factory/etc upperdir=/.etc/etc workdir=/.etc/.work; do
+        # Overlayfs may retain the pre-pivot path names from the initrd.
+        if [[ ,$options, != *,"$layer",* && ,$options, != *,"${layer/=/=\/sysroot}",* ]]; then
+            fail "/etc missing expected $layer"
+        fi
+    done
+}
+
+check_boot_partition() {
+    "$LIBEXEC/esp-check" 2> /dev/null || fail "/efi is not the partition this system booted from"
+}
+
+check_selinux() {
+    [ "$(getenforce 2> /dev/null)" = Enforcing ] || fail "SELinux is not enforcing"
 }
 
 run_directory_checks() {
@@ -47,8 +82,10 @@ run_directory_checks() {
 }
 
 main() {
-    check_mounts
-    check_root_is_verified
+    check_root
+    check_state
+    check_boot_partition
+    check_selinux
     run_directory_checks
     [ "$failures" -eq 0 ] || exit 1
     echo "health: ok"

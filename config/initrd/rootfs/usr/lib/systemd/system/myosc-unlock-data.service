@@ -4,6 +4,10 @@ DefaultDependencies=no
 IgnoreOnIsolate=yes
 OnFailure=myosc-boot-failed.service emergency.target
 After=sysroot.mount systemd-repart.service systemd-udevd.service cryptsetup-pre.target
+Requires=sysroot.mount
+# Only wanted: systemd-repart.service conflicts with initrd-switch-root.target, which requires this chain, so a
+# hard requirement would make the switch to the real root impossible. Without the data partition this unit
+# fails by itself.
 Wants=systemd-repart.service
 Before=sysroot-.etc.mount initrd.target initrd-switch-root.target
 Conflicts=shutdown.target

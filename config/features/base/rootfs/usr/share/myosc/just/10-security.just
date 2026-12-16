@@ -18,7 +18,7 @@ data-seal: _root
 
 [group('security')]
 pool-add device: _root
-    @/usr/libexec/myosc/pool-add "{{device}}"
+    @/usr/libexec/myosc/pool-add "$1"
 
 [group('security')]
 pool-status:
@@ -28,4 +28,6 @@ pool-status:
 [group('security')]
 enroll-keys:
     @bootctl status --no-pager | grep -i "secure boot"
-    @echo "Boot certificate: /efi/keys/boot.der. Put the firmware in Setup Mode to enroll it automatically at the next boot."
+    @echo "Boot certificate: /efi/keys/boot.der, also offered for enrollment under /efi/loader/keys/auto."
+    @echo "In Setup Mode systemd-boot can enroll it at the next boot. Firmware differs: some machines need the keys"
+    @echo "enrolled by hand in the firmware menu, and replacing the vendor's keys can stop option ROMs from loading."

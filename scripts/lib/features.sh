@@ -6,6 +6,7 @@
 #   rootfs/            files copied onto the root
 #   kernel-module.sh   recipe for an out-of-tree kernel module
 #   cmdline.txt        kernel arguments
+#   conflicts.txt      features that cannot be in the same image as this one
 #
 # Every file is optional. `base` is always part of the image. Source it; do not execute it.
 
@@ -14,11 +15,20 @@ source "$(dirname "${BASH_SOURCE[0]}")/console.sh"
 
 FEATURES_DIR=${FEATURES_DIR:-/config/features}
 
-# selected_features <feature>...: base first, then the given features, each once, each checked to exist.
+# selected_features <feature>...: base first, then the given features, each once. Each must be the name of a
+# feature directory, never a path, and no two of them may conflict.
 selected_features() {
-    local feature
+    local feature other conflicts
     for feature in "$@"; do
-        [ -d "$FEATURES_DIR/$feature" ] || die "Unknown feature '$feature' (see $FEATURES_DIR)" || return 1
+        [[ $feature =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "Invalid feature '$feature': lowercase words joined by hyphens" || return 1
+        [ -d "$FEATURES_DIR/$feature" ] && [ ! -L "$FEATURES_DIR/$feature" ] || die "Unknown feature '$feature' (see $FEATURES_DIR)" || return 1
+    done
+    for feature in "$@"; do
+        [ -f "$FEATURES_DIR/$feature/conflicts.txt" ] || continue
+        conflicts=$(sed -e 's/#.*//' "$FEATURES_DIR/$feature/conflicts.txt") || return 1
+        for other in $conflicts; do
+            [[ " $* " != *" $other "* ]] || die "Features '$feature' and '$other' cannot be combined" || return 1
+        done
     done
     printf '%s\n' base "$@" | awk '!seen[$0]++'
 }

@@ -1,5 +1,7 @@
 # Developer workflow for myosc. Run `just` to list the recipes.
 
+set positional-arguments
+
 mode := "dev"
 
 default:
@@ -7,36 +9,41 @@ default:
 
 # Build the image in a mode: dev (fast) or release (best compression).
 build mode=mode:
-    BUILD_MODE={{mode}} ./build.sh image
+    BUILD_MODE="$1" ./build.sh image
 
 # Build only up to a stage into a local image: rootfs, kernel-modules, initrd or sealed-root.
 stage name:
-    BUILD_MODE={{mode}} ./build.sh {{name}}
+    BUILD_MODE={{mode}} ./build.sh "$1"
 
 # Create the signing and bootstrap keys if missing.
 keys:
     ./build.sh keys
 
-# Boot the newest image in qemu; "fresh" starts from a new copy of the disk.
+# Boot the selected image in qemu; "fresh" starts from a new copy of the disk.
 vm *args:
-    ./vm.sh {{args}}
+    ./vm.sh "$@"
 
-# Write an image to a USB stick or disk (erases it); default image: the newest build.
+# Write an image to a USB stick or disk (erases it); default image: the selected local build.
 install device *image:
-    ./install-to-disk.sh {{device}} {{image}}
+    ./install-to-disk.sh "$@"
 
 # Show how first boot partitions a disk of the given size.
 plan size:
-    ./plan-partitions.sh {{size}}
+    ./plan-partitions.sh "$1"
 
 # Turn the build output into the files an update downloads.
 release version:
-    scripts/stage-release.sh out out/release {{version}}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source config/image.conf
+    variant=${VARIANT:-$DEFAULT_VARIANT}
+    scripts/stage-release.sh "out/builds/$variant/$1" "out/releases/$variant/$1" "$1"
 
 # Lint the scripts, validate the features and run the tests; needs no build.
 check: lint features test
 
 lint:
+    scripts/check-recipes.sh
     shellcheck -S style *.sh scripts/*.sh scripts/lib/*.sh tests/*.sh config/features/*/rootfs/usr/libexec/*/* config/initrd/rootfs/usr/libexec/*/* config/features/*/rootfs/usr/bin/* config/features/*/rootfs/usr/lib/systemd/system-generators/*
 
 features:
@@ -46,6 +53,10 @@ test:
     #!/usr/bin/env bash
     set -euo pipefail
     for test in tests/*.test.sh; do "$test"; done
+
+# Boot the selected image in a throwaway VM and check first boot, sealing and a second boot; takes minutes.
+check-boot:
+    scripts/check-boot.sh
 
 # Remove the build output and the local stage images.
 clean:

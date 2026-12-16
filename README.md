@@ -17,7 +17,21 @@ VARIANT=legacy-nvidia ./build.sh image                  # build another variant 
 ```
 
 `just` wraps the same steps (`just build`, `just vm fresh`, `just install /dev/sdX`, `just stage rootfs`, `just plan 128G`). `just check`
-needs no build: it lints every script, validates the feature directories and runs the tests in `tests/`.
+needs no build: it lints every script, validates the feature directories and the recipes, and runs the tests in
+`tests/`. `just check-boot` needs a built image: it boots it in a throwaway VM and checks first boot, the
+administrator account, sealing the data volume and a second boot that unlocks through the TPM.
+
+Local builds go into `out/builds/<variant>/<version>/`. Choose a new `MYOSC_VERSION` to rebuild without
+replacing an existing image. VM and installer default to the configured variant and require `MYOSC_VERSION`
+if it has more than one build. Set `VARIANT=custom` to select a `FEATURES=` build. Only use implicit local
+selection for your own builds; downloaded images require a signed manifest and space for a private copy.
+The installer keeps that copy beside the download. For read-only media, shared downloads or limited space,
+set `MYOSC_INSTALL_TMPDIR` to a trusted writable directory. The installer refuses paths that let another
+user replace the copy or rename a parent directory during confirmation.
+Release tests need `sbsigntools`, `mtools`, `dosfstools` and binutils with PE support.
+
+`vm.sh` needs the 4 MB OVMF firmware (`edk2-ovmf`), `swtpm` and KVM. The VM's SSH is reachable on the loopback of the build machine only (`ssh -p 2222 root@127.0.0.1` needs a key in
+the VM; password logins are off). `MYOSC_VM_NAME` gives a second VM its own disk, firmware variables and TPM.
 
 ## Build modes and faster iteration
 
@@ -47,6 +61,9 @@ scripts/lib/            shell libraries the steps source: features, identity, si
 config/
   image.conf            the image identity: name, architecture, Fedora release, release URL, default features
   features/<name>/      everything one capability adds: packages.txt, packages.verify, rootfs/, kernel-module.sh, cmdline.txt
+  variants/             the named roles: one file per variant, listing its features
+  dependency-allowlist/ per variant, the unresolved package requirements a build accepts
+  trust/                the public key that update manifests are verified against
   initrd/               the initrd: packages.txt, modules.txt and the rootfs/ laid over it
   partitions/           partition definitions: sizes, weights, encryption
   boot/                 boot loader settings
@@ -60,11 +77,16 @@ config/
 | `initrd` | `install-packages.sh`, `assemble-initrd.sh`, `copy-initrd-modules.sh`, `pack-initrd.sh` | `initrd.cpio.zst` |
 | `sealed-root` | `seal-root.sh` | `root.erofs`, `root.verity`, `root.hash` |
 | `kernel-modules` | `build-kernel-modules.sh`, `sign-kernel-modules.sh` (signing runs in `rootfs`) | Signed module RPMs |
-| `image` | `build-boot-chain.sh`, `build-uki.sh`, `build-disk-image.sh` | Signed boot files, `myosc_<version>_x86-64.raw` |
+| `image` | `build-boot-chain.sh`, `build-uki.sh`, `build-disk-image.sh` | Signed boot files, `myosc-<variant>_<version>_x86-64.raw` |
 
-`./build.sh image` produces in `out/`: the disk image, the signed UKI (`.efi`), `boot.der` (the signing
+`./build.sh image` produces in `out/builds/<variant>/<version>/`: the disk image, the signed UKI (`.efi`), `boot.der` (the signing
 certificate), the sealed root files and `root.verity-sig`. `./build.sh rootfs` and `./build.sh initrd`
 build one stage into a local image to inspect it.
+
+The build records the digest of the Fedora image it started from in the build manifest, and fails when a feature
+name is not a plain name, when two selected features conflict (`conflicts.txt`, as the two NVIDIA drivers do) or
+when a package list cannot be read. Keys are mounted as secrets, which the build cache cannot see, so `build.sh`
+passes a fingerprint of their public halves: changing a key rebuilds every step that signs or embeds one.
 
 The build needs `--security-opt label=disable`, which `build.sh` sets: with SELinux active inside the build
 container, package scriptlets cannot create users once the policy is installed in the new root.
@@ -195,26 +217,51 @@ and `/etc/myosc/just` is imported, so a feature adds recipes by shipping a file.
 | Group | Recipes |
 |---|---|
 | update | `update`, `check-update`, `versions`, `status`, `rollback`, `boot-sync`, `vacuum` |
-| users | `user-create`, `user-forget`, `root-lock` |
+| users | `user-create`, `user-forget`, `root-lock`, `provision` |
+| containers | `container-user-setup` (with the `containers` feature) |
 | security | `secure-boot`, `verity`, `security-check`, `data-seal`, `pool-add`, `pool-status`, `enroll-keys` |
 | etc | `etc-list`, `etc-diff`, `etc-reset`, `etc-reset-queue` |
 | hardware | `power`, `firmware-update`, `hardware` |
 | network | `network`, `wifi`, `firewall`, `bridge-create`, `bridge-status`, `bridge-delete` |
 
-`user-create` adds the user to `wheel` and to the hardware and virtualization groups that exist on the host. `root-lock` locks the root password, and refuses to run until a `wheel` user can log in. `firmware-update` updates device firmware only: UEFI capsule (BIOS) updates are disabled in `fwupd`, because no `fwupd` ESP integration is set up.
+`user-create <name>` creates an administrator: `wheel`, plus the hardware and virtualization groups that exist on
+the host. Existing accounts are refused, even if locked. After an interrupted creation, inspect the account,
+groups and storage before setting its password. `user-create <name> user` creates an ordinary account with no extra group, for a person or a workload.
+Either can be run again for an account whose creation stopped before it had a password. `root-lock` locks the root
+password; it must be run with `sudo` from the account of an administrator who can log in, so the account that
+keeps access is the one proven to work. `provision` lists what a new host still needs (an administrator, a sealed
+data volume, a locked root) with the command for each; the same list is shown at login until nothing is left.
+
+`container-user-setup <name> [--linger]` prepares an account for rootless containers, including system containers
+that run their own rootless podman: it adds a second range of subordinate IDs up to one million (the ranges the
+account already has are never changed) and creates `/srv/users/<uid>`, owned by the account, for container state
+on the encrypted data volume. `user-create` runs it for every new account when the feature is present. `firmware-update` updates device firmware only: UEFI capsule (BIOS) updates are disabled in `fwupd`, because no `fwupd` ESP integration is set up.
 
 `myosc update` is an A/B update through `systemd-sysupdate` (`usr/lib/sysupdate.d`): the new root, verity tree and
-signature go to the idle slot and the signed UKI is written last, with three boot tries. `myosc boot-sync` copies the image's signed systemd-boot to the ESP after an update that changes it. systemd-boot falls
+signature go to the idle slot and the signed UKI is written last, with three boot tries. `myosc update <version>`
+installs that version instead of the newest, and only a version newer than the running one: going back is
+`myosc rollback`. The command takes nothing else, so no argument can turn verification off. `myosc boot-sync` copies the image's signed systemd-boot to the ESP after an update that changes it. systemd-boot falls
 back to the previous UKI if the new system never boots. `scripts/stage-release.sh` turns the build output
 into the files and `SHA256SUMS` the transfers download, and the compressed disk image to install from.
 
 ## Releases
 
 Pushing a tag `YYYY.MM.DD.NN` (`-rc.N` or `-beta.N` for a prerelease; `-alpha.N` does not fit in a partition label)
-runs `.github/workflows/release.yml`. It builds every variant in parallel with the keys in the repository secrets,
-stages each with `scripts/stage-release.sh`, uploads them to a draft release, merges the per-variant manifests into one
-`SHA256SUMS`, signs it (`SHA256SUMS.gpg`), checks that the release holds exactly the files the manifest lists, and only
-then publishes it. Installed systems update from `releases/latest/download/` (`RELEASE_URL` in `config/image.conf`),
+runs `.github/workflows/release.yml`. The tag must name a real date and a commit of `main`. It builds every variant
+in parallel with the keys in the repository secrets, stages each with `scripts/stage-release.sh`, uploads them to a
+draft release, merges the per-variant manifests into one `SHA256SUMS`, signs it (`SHA256SUMS.gpg`), checks that the
+release holds exactly the files the manifest lists with the checksums it lists, and only then publishes it. A run
+never changes a release that is already published: fix a bad release with a new version.
+
+A prerelease is ordered **after** the stable version with the same number (`2026.01.02.01-rc.1` is newer than
+`2026.01.02.01`), by systemd and by this repository alike. Give a candidate a lower number than the release it
+prepares: `2026.01.02.01-rc.1`, then `2026.01.02.02` as the release.
+
+Before a file is staged, `stage-release.sh` proves that the pieces belong together: the UKI names exactly one root
+hash and is signed by the boot certificate, its embedded identity is this image, variant and version, the root
+hash signature verifies against that certificate, the verity tree verifies the root, and the disk image holds the
+same root and tree at the partition UUIDs derived from the hash. It compares the signature partition and ESP
+UKI to the standalone files and checks the build manifest against the signed image. Installed systems update from `releases/latest/download/` (`RELEASE_URL` in `config/image.conf`),
 which skips prereleases and drafts, so a release becomes the update target only when it is complete and signed.
 Running the workflow by hand builds one variant with throwaway keys and uploads nothing.
 
@@ -231,7 +278,10 @@ Zstd levels are configurable (default 3, see "Build modes"); `EROFS_ZSTD_LEVEL`,
 
 Four secrets are base64 files from `keys/`: `MYOSC_BOOT_KEY` (`boot.key`), `MYOSC_BOOT_CRT` (`boot.crt`),
 `MYOSC_PCR_KEY` (`pcr.key`) and `MYOSC_DATA_KEY` (`data.key`). A release build refuses to create keys: it fails when one
-is missing, and `scripts/restore-keys.sh` checks that they belong together. A fifth secret, `MYOSC_MANIFEST_KEY`, is the
+is missing, and `scripts/restore-keys.sh` checks that they belong together and that the certificate is not about to
+expire. Set the repository variable `MYOSC_BOOT_FINGERPRINT` to the SHA-256 fingerprint of `boot.crt`
+(`openssl x509 -in keys/boot.crt -noout -fingerprint -sha256`) and `MYOSC_PCR_FINGERPRINT` to the first field of
+`openssl pkey -in keys/pcr.key -pubout -outform DER | sha256sum`. Tag builds require both pins and reject mismatches. A fifth secret, `MYOSC_MANIFEST_KEY`, is the
 private half of the update manifest key.
 
 ```bash
@@ -257,8 +307,14 @@ refuses to overwrite it for that reason. Losing the boot key means re-enrolling 
 
 To install from a release, download the `.raw.zst` of your variant, its `SHA256SUMS` and `SHA256SUMS.gpg`, and run
 `./install-to-disk.sh /dev/sdX myosc-<variant>_<version>_x86-64.raw.zst`. The installer verifies the signature
-against `config/trust/manifest-keyring.pgp` and the checksum, joins `.partNN` files itself, and refuses a disk that is
-mounted, used as swap, held by another device or too small. `--unverified` skips verification and says so.
+against `config/trust/manifest-keyring.pgp` and the checksum, joins the `.partNN` files the manifest lists, and
+refuses a disk that is mounted, used as swap, held by another device or smaller than both slots and a data
+partition need. It reads the disk back after writing. Without a keyring or a signature it stops; `--unverified`
+skips verification and says so.
+
+Protect the repository before the first release, in its settings: require pull requests and the `check` workflow on
+`main`, and add a tag ruleset that lets only the owner create version tags and forbids moving or deleting them.
+The workflow refuses a tag that is not on `main`, but only those rules stop someone from pushing one.
 
 ## Security chain
 
@@ -275,20 +331,30 @@ mounted, used as swap, held by another device or too small. `--unverified` skips
   host; a check that cannot run counts as a failure.
 - Data pool: `myosc pool-add <device>` formats a whole disk as a LUKS2 container labelled `data-<N>`, protects it with
   a passphrase (and a TPM2 slot once `data-seal` has run, proven before the disk is added), then adds it to the btrfs
-  pool behind `/var`. At boot the initrd opens every `data-<N>` container it finds, trying the bootstrap key, then
-  the TPM2 slot, then one passphrase or recovery key typed at the console for all remaining disks, and waits up to
-  two minutes for the pool to be complete. A disk carrying a `data-<N>` label but another filesystem is closed again.
+  pool behind `/var`. At boot the initrd opens every `data-<N>` container it finds with the bootstrap key or the
+  TPM2 slot, without asking anything. Only when the pool is still incomplete does it ask, once, for a passphrase or
+  recovery key for the remaining disks; it waits up to two minutes for the pool to be complete. A disk carrying a `data-<N>` label but another filesystem is closed again.
   Disks that do not hold `/var` or `/etc` use an ordinary `/etc/crypttab` entry. `myosc pool-status` lists the pool.
   The unlock step lives in the initrd, so a host needs an update that ships a new UKI before it applies.
 - The ESP is mounted by a generator from the PARTUUID the firmware booted from (`LoaderDevicePartUUID`), so a second
-  myosc disk with the same labels cannot receive an update meant for the running one. `myosc boot-sync` and
-  `myosc update` run `esp-check` first and refuse when the ESP is not the boot one.
+  myosc disk with the same labels cannot receive an update meant for the running one. `myosc boot-sync`,
+  `myosc update` and `myosc vacuum` run `esp-check` first. It refuses when `/efi` is not the partition the firmware
+  booted from, when that partition is not on the disk of the running root, or when two attached disks carry the same
+  partition UUID, as a disk and its clone do.
 
 ## Updates, health and rollback
 
 A new version boots with three tries. `myosc-health.service` runs the base checks (and any executable in
 `/usr/lib/myosc/health.d` or `/etc/myosc/health.d`) before `boot-complete.target`; only when they pass does
-`systemd-bless-boot` mark the entry good. Otherwise systemd-boot falls back to the previous entry. `myosc rollback` has
+`systemd-bless-boot` mark the entry good. The base checks are: the root is the verified, read-only verity device,
+`/var`, `/home`, `/srv` and the `/etc` layers are on the encrypted data volume, `/etc` is the overlay, `/efi` is the
+boot partition and SELinux enforces.
+
+An unhealthy boot is not marked good, and systemd-boot returns to the previous entry once the tries are used up,
+but a try is only used by a restart. A host nobody watches opts in to restarting by itself with
+`sudo touch /etc/myosc/reboot-when-unhealthy`: five minutes after a failed check it restarts, only while the booted
+image is still on trial, so it stops by itself on the previous image. `systemctl stop myosc-health-failed.service`
+cancels a pending restart. `myosc rollback` has
 three modes: `once` boots the previous version one time, `pin` makes it the default until `unpin`, and `unpin` returns to
 the newest. `myosc update` unpins automatically when a newer version exists.
 
@@ -296,20 +362,28 @@ A/B rolls back the root only. `/etc` (the overlay's upper layer) and `/var` are 
 migration done by a newer version stays after a rollback, so keep migrations backward compatible and back up data before an
 update that changes it.
 
+`myosc etc-list` shows every path of `/etc` this host holds: `local` (not in the image), `changed`, `deleted`, and
+`same`, a copy equal to the image's file that no longer follows the image and can be reset.
+
 `myosc etc-reset <path>...` queues paths of `/etc` to return to the image's version. The initrd removes them before
 mounting the overlay on the next boot (the layer is never edited while mounted), after refusing paths that escape
 `/etc`; `myosc etc-reset-queue` shows the queue and `etc-reset-queue cancel` drops it.
 
-`myosc user-forget` refuses the account running the command and the last administrator who can log in, and `root-lock`
-checks that a wheel user has a usable password, a real shell and an unexpired account. Recipe arguments reach scripts as
-arguments, never spliced into shell text. `myosc bridge-create` carries over the static address, routes and DNS of the
-profile it replaces and, if the bridge does not bring the uplink back within 40 seconds, restores the previous profile.
+`myosc user-forget` refuses the account running the command and the last administrator who can log in. Recipe
+arguments reach scripts as arguments, never spliced into shell text; `just check` enforces it.
+
+`myosc bridge-create` carries over the static address, routes and DNS of the profile it replaces. It changes the
+network under a NetworkManager checkpoint. Creation and deletion require the original IPv4 and static IPv6
+addresses, a usable dynamic IPv6 address on each original dynamic prefix, and any previous default routes.
+If these checks time out or the command is interrupted before commit, NetworkManager rolls back the change.
+A new dynamic IPv6 address can still disconnect an SSH session. Use a console or another management path
+if you rely on that address. `bridge-delete` puts back the profile the bridge replaced.
 
 ## Qualifying a host
 
 Run on any new hardware model before relying on it, and keep the output with the host's notes:
 
-- `myosc security-check` passes, `myosc secure-boot` shows enforcement, and `myosc data-seal` completed.
+- `myosc provision` has nothing left, `myosc security-check` passes and `myosc secure-boot` shows enforcement.
 - The microcode archive in the UKI matches the CPU vendor (`dmesg | grep microcode`), and `myosc hardware` shows the
   expected GPU, network and audio devices.
 - `myosc update` from the previous release reaches `boot-complete.target` and `myosc rollback` returns to it.
@@ -336,4 +410,6 @@ of the build; the build fails if the root ships a vendor's microcode and the arc
 - Detach installer media before updating: see the ESP note above; the check refuses a mismatch rather than writing to
   the wrong disk.
 - First boot takes the root password from the `passwd.hashed-password.root` credential, or prompts for it.
-- The disk needs at least 13G for both slots and a data partition.
+- The disk needs a little over 13 GiB for both slots and a data partition; the installer computes the exact figure
+  from `config/partitions` and refuses a smaller disk.
+- After the first login as root, `myosc provision` lists the steps that make the host safe to use, in order.

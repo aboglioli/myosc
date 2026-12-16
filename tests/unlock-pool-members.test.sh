@@ -156,4 +156,23 @@ echo data-1-aaaaaaaa > "$WORK/expected"
 run_fails "a container already backing a mapping was treated as a member"
 [ ! -e "$MAPPER_DIR/data-1-aaaaaaaa" ] || fail "a container already backing a mapping was opened again"
 
-echo "ok"
+reset
+member sdb1 data-1 aaaaaaaa
+member sdx1 data-7 77777777 FOREIGN
+touch "$WORK/key/sdb1"
+printf 'secret' > "$WORK/pass/sdx1"
+echo data-1-aaaaaaaa > "$WORK/expected"
+run "a complete pool did not assemble next to an unrelated locked disk"
+[ "$(asked)" -eq 0 ] || fail "a complete pool must not prompt for a disk that is not needed"
+
+reset
+member sdb1 data-1 aaaaaaaa
+member sdx1 data-7 77777777 FOREIGN
+printf 'secret' > "$WORK/pass/sdb1"
+printf 'secret' > "$WORK/pass/sdx1"
+printf 'secret\n' > "$WORK/answers"
+echo data-1-aaaaaaaa > "$WORK/expected"
+run "a pool with a passphrase member did not assemble"
+[ ! -e "$MAPPER_DIR/data-7-77777777" ] || fail "a foreign disk opened by the passphrase stayed open"
+
+echo "unlock-pool-members: ok"

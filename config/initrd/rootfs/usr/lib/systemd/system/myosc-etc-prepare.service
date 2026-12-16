@@ -4,7 +4,7 @@ DefaultDependencies=no
 IgnoreOnIsolate=yes
 OnFailure=myosc-boot-failed.service emergency.target
 After=sysroot-.etc.mount
-Wants=sysroot-.etc.mount
+Requires=sysroot-.etc.mount
 Before=sysroot-etc.mount initrd.target initrd-switch-root.target
 
 [Service]
@@ -13,7 +13,7 @@ RemainAfterExit=yes
 StandardOutput=journal+console
 StandardError=journal+console
 ExecStart=/usr/bin/mkdir -p /sysroot/.etc/etc /sysroot/.etc/.work
-ExecStart=-/usr/libexec/myosc/apply-etc-reset
+ExecStart=/usr/libexec/myosc/apply-etc-reset
 ExecStart=/usr/bin/setfattr -n security.selinux -v system_u:object_r:etc_t:s0 /sysroot/.etc/etc
 ExecStart=/usr/bin/setfattr -n security.selinux -v system_u:object_r:etc_t:s0 /sysroot/.etc/.work
 

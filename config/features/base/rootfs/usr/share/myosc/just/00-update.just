@@ -5,17 +5,8 @@
 sysupdate := "/usr/libexec/myosc/sysupdate"
 
 [group('update')]
-update *args: _root
-    #!/usr/bin/env bash
-    set -euo pipefail
-    /usr/libexec/myosc/esp-check
-    newer=false
-    {{sysupdate}} check-new > /dev/null && newer=true
-    {{sysupdate}} "$@" update
-    if [ "$newer" = true ]; then
-        bootctl set-default "" || true
-        echo "Reboot to run the new version. Check it with 'myosc status'."
-    fi
+update version="": _root
+    @/usr/libexec/myosc/update "$@"
 
 [group('update')]
 check-update:
@@ -41,6 +32,7 @@ boot-sync: _root
 
 [group('update')]
 vacuum: _root
+    /usr/libexec/myosc/esp-check
     {{sysupdate}} vacuum
 
 [private]

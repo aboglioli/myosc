@@ -48,6 +48,8 @@ sha256_of() {
 
 main() {
     local root=$1 esp=$2 output=$3
+    local root_hash
+    root_hash=$(< /sealed-root/root.hash)
     local -a features
     read -ra features <<< "$FEATURES"
     {
@@ -55,6 +57,7 @@ main() {
         printf '  "image": "%s", "variant": "%s", "version": "%s", "architecture": "%s",\n' "$IMAGE_NAME" "$VARIANT" "$VERSION" "$IMAGE_ARCH"
         printf '  "git_revision": "%s", "source_date_epoch": %s,\n' "$GIT_REVISION" "${SOURCE_DATE_EPOCH:-0}"
         printf '  "fedora_release": "%s", "base_image_digest": "%s",\n' "$FEDORA_RELEASE" "$BASE_IMAGE_DIGEST"
+        printf '  "root_hash": "%s",\n' "$root_hash"
         printf '  "features": %s,\n' "$(printf '%s\n' base "${features[@]}" | json_array)"
         printf '  "kernel": "%s",\n' "$(installed_kernel_version "$root")"
         printf '  "boot_certificate_sha256": "%s",\n' "$(openssl x509 -inform der -in "$esp/keys/boot.der" -noout -fingerprint -sha256 | cut -d= -f2)"
@@ -63,6 +66,7 @@ main() {
         printf '  "packages": %s\n' "$(rpm --root "$root" --query --all --queryformat '%{NEVRA}\n' | sort | json_array)"
         printf '}\n'
     } > "$output"
+    python3 -I -m json.tool "$output" > /dev/null || die "$output is not valid JSON"
 }
 
 main "$@"
