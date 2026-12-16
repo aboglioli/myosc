@@ -6,7 +6,7 @@
 #   rootfs        build the root into the local image <name>-rootfs (the root is at /rootfs)
 #   kernel-modules, initrd, sealed-root
 #                 likewise: build up to that stage into the local image <name>-<stage>
-#   image         build everything and write the artifacts to out/
+#   image         build everything into the local image <name>-image and write the artifacts to out/
 #
 # Environment (all optional):
 #   MYOSC_VERSION        image version, default: today's date plus .01
@@ -90,14 +90,28 @@ usage() {
 # A build never replaces another one: the export goes to a private directory and is renamed when complete,
 # so OUTPUT_DIR either does not exist or holds one whole build.
 build_image() {
+    local image_id_file image_id
     [ ! -e "$OUTPUT_DIR" ] || fatal "$OUTPUT_DIR exists: choose a new MYOSC_VERSION or move the old build"
     create_keys
     mkdir -p "$VARIANT_BUILDS_DIR"
     building_dir=$(mktemp -d "$VARIANT_BUILDS_DIR/.building.XXXXXX")
     trap 'rm -rf -- "$building_dir"' EXIT
-    podman_build artifacts --output "type=local,dest=$building_dir"
+    image_id_file=$building_dir/image-id
+    podman_build image --tag "$IMAGE_NAME-$VARIANT-image" --iidfile "$image_id_file"
+    image_id=$(cat "$image_id_file")
+    rm -- "$image_id_file"
+    export_artifacts "$image_id" "$building_dir"
     mv -T "$building_dir" "$OUTPUT_DIR"
     echo "Artifacts: $OUTPUT_DIR"
+}
+
+# export_artifacts <image-id> <directory>: writes the artifacts of a built image stage into the directory.
+# The image is named by the id of this build, not by its tag, which another build may move meanwhile.
+export_artifacts() {
+    local image_id=$1 directory=$2
+    podman run --rm --security-opt label=disable --network none \
+        --volume "$PWD/$directory:/artifacts" \
+        "$image_id" /scripts/export-artifacts.sh /artifacts
 }
 
 create_boot_key() {

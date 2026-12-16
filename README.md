@@ -77,7 +77,8 @@ config/
 | `initrd` | `install-packages.sh`, `assemble-initrd.sh`, `copy-initrd-modules.sh`, `pack-initrd.sh` | `initrd.cpio.zst` |
 | `sealed-root` | `seal-root.sh` | `root.erofs`, `root.verity`, `root.hash` |
 | `kernel-modules` | `build-kernel-modules.sh`, `sign-kernel-modules.sh` (signing runs in `rootfs`) | Signed module RPMs |
-| `image` | `build-boot-chain.sh`, `build-uki.sh`, `build-disk-image.sh` | Signed boot files, `myosc-<variant>_<version>_x86-64.raw` |
+| `image` | `build-boot-chain.sh`, `build-uki.sh`, `write-build-manifest.sh` | Signed boot files, the build manifest |
+| after the build | `export-artifacts.sh`, `build-disk-image.sh` | The files in `out/`, with `myosc-<variant>_<version>_x86-64.raw` written there directly |
 
 `./build.sh image` produces in `out/builds/<variant>/<version>/`: the disk image, the signed UKI (`.efi`), `boot.der` (the signing
 certificate), the sealed root files and `root.verity-sig`. `./build.sh rootfs` and `./build.sh initrd`

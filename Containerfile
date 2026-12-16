@@ -8,10 +8,10 @@
 #   rootfs       installed packages, configuration overlay and the factory /etc
 #   initrd       the systemd initrd, packed as a cpio archive
 #   sealed-root  the root as a read-only erofs image with its dm-verity hash tree
-#   image        signed boot chain, signed UKI and the disk image
-#   artifacts    only the files worth keeping, for `podman build --output`
+#   image        signed boot chain, signed UKI and the records of the build
 #
-# Build it with ./build.sh. Scripts that need secrets read them from /run/secrets,
+# Build it with ./build.sh, which then runs scripts/export-artifacts.sh in the image stage to write the disk
+# image and the files worth keeping to out/. Scripts that need secrets read them from /run/secrets,
 # where `RUN --mount=type=secret` puts them for that one step.
 
 ARG FEDORA_RELEASE
@@ -167,18 +167,8 @@ RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \
     arguments=$(/scripts/feature-files.sh cmdline.txt ${FEATURES}) \
     && /scripts/build-uki.sh /rootfs /initrd.cpio.zst /microcode.cpio /sealed-root/root.hash /sealed-root/root.p7s /esp $arguments
 
-RUN /scripts/build-disk-image.sh /esp /sealed-root /config/partitions /out
-
 ARG GIT_REVISION=unknown
 ARG BASE_IMAGE_DIGEST=unknown
 RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \
     GIT_REVISION=${GIT_REVISION} BASE_IMAGE_DIGEST=${BASE_IMAGE_DIGEST} FEATURES="${FEATURES}" /scripts/write-build-manifest.sh /rootfs /esp /out/build-manifest.json \
     && /scripts/audit-dependencies.sh /rootfs /config/dependency-allowlist/${VARIANT}.txt /out/unresolved-requirements.txt
-
-
-FROM scratch AS artifacts
-COPY --from=image /out /
-COPY --from=image /esp/EFI/Linux /
-COPY --from=image /esp/keys/boot.der /
-COPY --from=sealed-root /out /
-COPY --from=initrd /out/initrd.cpio.zst /
