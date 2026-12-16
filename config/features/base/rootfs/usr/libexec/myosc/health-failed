@@ -12,8 +12,10 @@
 
 set -euo pipefail
 
+# shellcheck source=config/features/base/rootfs/usr/libexec/myosc/efi-constants.sh
+source "${BASH_SOURCE[0]%/*}/efi-constants.sh"
 readonly OPT_IN_FILE=${OPT_IN_FILE:-/etc/myosc/reboot-when-unhealthy}
-readonly TRIAL_VARIABLE=${TRIAL_VARIABLE:-/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f}
+readonly TRIAL_VARIABLE=${TRIAL_VARIABLE:-$EFI_BOOT_COUNT_PATH}
 readonly REBOOT_DELAY_SECONDS=${REBOOT_DELAY_SECONDS:-300}
 
 main() {

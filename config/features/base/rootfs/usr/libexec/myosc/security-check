@@ -8,7 +8,8 @@ set -uo pipefail
 
 LIBEXEC=$(dirname "$0")
 readonly LIBEXEC
-readonly SECURE_BOOT_VARIABLE=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
+# shellcheck source=config/features/base/rootfs/usr/libexec/myosc/efi-constants.sh
+source "$LIBEXEC/efi-constants.sh" || exit 1
 status=0
 
 ok() { printf 'ok    %s\n' "$*"; }
@@ -16,7 +17,7 @@ bad() { printf 'FAIL  %s\n' "$*" >&2; status=1; }
 
 check_secure_boot() {
     local value
-    value=$(tail -c1 "$SECURE_BOOT_VARIABLE" 2> /dev/null | od -An -tu1 | tr -d ' ')
+    value=$(tail -c1 "$EFI_SECURE_BOOT" 2> /dev/null | od -An -tu1 | tr -d ' ')
     case $value in
         1) ok "secure boot enabled" ;;
         0) bad "secure boot is off" ;;
