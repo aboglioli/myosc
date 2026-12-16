@@ -1,13 +1,8 @@
 factory := "/usr/share/factory/etc"
-upper := "/.etc/etc"
 
 [group('etc')]
 etc-list: _root
-    #!/usr/bin/env bash
-    set -euo pipefail
-    cd {{upper}}
-    find . -mindepth 1 \( -type f -o -type l \) -printf 'changed  %P\n' | sort
-    find . -mindepth 1 -type c -printf 'deleted  %P\n' | sort
+    @/usr/libexec/myosc/etc-list
 
 [group('etc')]
 etc-diff path="":

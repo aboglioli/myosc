@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Lists what this host changed in /etc, read from the upper layer of the overlay:
+#
+#   local    a file the image does not have
+#   changed  a file that differs from the image's
+#   same     a copy that equals the image's file; it no longer follows the image and can be reset
+#   deleted  a file of the image that was removed here
+#
+# Usage: etc-list
+# Environment: LAYERS (default /.etc), FACTORY (default /usr/share/factory/etc)
+
+set -euo pipefail
+
+readonly LAYERS=${LAYERS:-/.etc}
+readonly UPPER=$LAYERS/etc
+readonly FACTORY=${FACTORY:-/usr/share/factory/etc}
+
+state_of() {
+    local relative=$1
+    if [ -c "$UPPER/$relative" ]; then
+        echo deleted
+    elif [ ! -e "$FACTORY/$relative" ] && [ ! -L "$FACTORY/$relative" ]; then
+        echo local
+    elif [ -L "$UPPER/$relative" ] || [ -L "$FACTORY/$relative" ]; then
+        if [ "$(readlink "$UPPER/$relative" 2> /dev/null)" = "$(readlink "$FACTORY/$relative" 2> /dev/null)" ]; then echo same; else echo changed; fi
+    elif cmp --silent "$UPPER/$relative" "$FACTORY/$relative"; then
+        echo same
+    else
+        echo changed
+    fi
+}
+
+main() {
+    local relative entries
+    [ -d "$UPPER" ] || { echo "myosc: $UPPER is missing: /etc is not the overlay" >&2; exit 1; }
+    entries=$(cd "$UPPER" && find . -mindepth 1 \( -type f -o -type l -o -type c \) -printf '%P\n' | sort)
+    [ -n "$entries" ] || return 0
+    while IFS= read -r relative; do
+        printf '%-8s %s\n' "$(state_of "$relative")" "$relative"
+    done <<< "$entries"
+}
+
+main "$@"
