@@ -218,8 +218,9 @@ inputs, not the locals of its caller.
   own code for the sequence of image parts, and tests compute expected values with other tools than the code under
   test. Sharing would let one mistake approve itself.
 - Trees do not share files: `scripts/lib` exists only on the build host and in the build container, the initrd has
-  only bash builtins, and the shipped commands in `libexec` see neither. The shipped commands still define their own
-  `die`, which exits; do not copy that name into `scripts/`.
+  only bash builtins, and the shipped commands in `libexec` see neither. Commands of one tree may share a sourced
+  file that ships beside them, found relative to the script, never through `PATH`, `/etc` or the working directory.
+  The shipped commands still define their own `die`, which exits; do not copy that name into `scripts/`.
 - Prefer what the platform provides over code: a tmpfiles.d line, a unit option, `--json` output of a tool read
   with `jq` where `jq` exists. Do not add a dependency to save a few lines.
 
@@ -231,6 +232,7 @@ inputs, not the locals of its caller.
 | Version format | `lib/version.sh` | `build.sh`, the release scripts |
 | Compression levels | `lib/build-profile.sh` | the build steps, `stage-release.sh` |
 | State of a GitHub release | `lib/github-release.sh` | `draft-release.sh`, `upload-release.sh`, `publish-release.sh` |
+| EFI variable paths and the PARTUUID pattern | `libexec/myosc/efi-constants.sh` (shipped by `base`) | the ESP mount generator, `esp-check`, `health-failed`, `security-check`, and `check-boot.sh` on the build host |
 
 `KEYS_IDENTITY` in `build.sh` is deliberately not a fingerprint from the library: it is a cache key over all public
 key material, compared with nothing.
