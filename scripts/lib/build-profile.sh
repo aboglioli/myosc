@@ -26,11 +26,14 @@ build_profile_value() {
 zstd_level() {
     local override=$1 level
     level=${override:-$(build_profile_value "$2" "$3")} || return 1
-    if ! [[ $level =~ ^[0-9]+$ ]] || [ "$level" -lt 1 ] || [ "$level" -gt 22 ]; then
-        error "Invalid zstd level '$level' (1 to 22)"
-        return 1
+    # Match the small valid range without arithmetic: oversized integers must be
+    # rejected, not reported by test(1) and then accepted as valid.
+    if [[ $level =~ ^0*([1-9]|1[0-9]|2[0-2])$ ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+        return
     fi
-    echo "$level"
+    error "Invalid zstd level '$level' (1 to 22)"
+    return 1
 }
 
 erofs_compression() {

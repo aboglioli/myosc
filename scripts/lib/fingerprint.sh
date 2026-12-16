@@ -19,7 +19,7 @@ certificate_sha256() {
     normalize_sha256 "${answer#*=}"
 }
 
-# public_key_sha256 <private-or-public-key-file>
+# public_key_sha256 <private-key-file>: digest of its DER-encoded public half.
 public_key_sha256() {
     local file=$1 digest
     digest=$(set -o pipefail; openssl pkey -in "$file" -pubout -outform DER 2> /dev/null | sha256sum) || return 1

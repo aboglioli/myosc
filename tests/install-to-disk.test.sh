@@ -24,6 +24,8 @@ sign_manifest() {
     gpg --homedir "$WORK/home" --batch --quiet --pinentry-mode loopback --passphrase '' --detach-sign -o "$WORK/images/SHA256SUMS.gpg" "$WORK/images/SHA256SUMS"
 }
 head -c 100000 /dev/urandom > "$WORK/images/demo.raw"
+# The corruption test below must never rewrite the first byte with its original value.
+printf A | dd of="$WORK/images/demo.raw" conv=notrunc status=none
 zstd --quiet "$WORK/images/demo.raw" -o "$WORK/images/demo.raw.zst"
 
 assert_refused() {
@@ -123,7 +125,7 @@ sudo() {
     case $command in
         blockdev) echo "${DEVICE_BYTES:-1099511627776}" ;;
         dd) [ -z "${FAIL_WRITE:-}" ] && echo written >> "$SIM/writes" && dd "${@/status=progress/status=none}" ;;
-        partprobe) [ -z "${CORRUPT_AFTER_WRITE:-}" ] || printf x | dd of="$DEVICE" conv=notrunc status=none ;;
+        partprobe) [ -z "${CORRUPT_AFTER_WRITE:-}" ] || printf B | dd of="$DEVICE" conv=notrunc status=none ;;
         sfdisk) [ -z "${INVALID_TABLE:-}" ] ;;
         cmp) cmp "$@" ;;
         *) echo "unexpected privileged command: $command" >&2; return 1 ;;

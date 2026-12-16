@@ -181,4 +181,20 @@ ASSET_LIMIT_BYTES=400000 PART_BYTES=250000 stage "$WORK/parts"
 [ ! -e "$WORK/parts/$NAME.raw.zst" ] || { echo "FAIL: the unsplit disk image was kept" >&2; exit 1; }
 cat "$WORK/parts/$NAME".raw.zst.part* | zstd --decompress --quiet | cmp --silent - "$ARTIFACTS/$NAME.raw" \
     || { echo "FAIL: the parts do not rebuild the disk image" >&2; exit 1; }
+# Publication renames one verified directory; it never merges files into a destination
+# that became nonempty while the potentially slow compression was running.
+(
+    source scripts/stage-release.sh
+    mkdir -p "$WORK/publication/staging" "$WORK/publication/release"
+    echo verified > "$WORK/publication/staging/asset"
+    echo unrelated > "$WORK/publication/release/extra"
+    if publish_staged_files "$WORK/publication/staging" "$WORK/publication/release" 2> /dev/null; then
+        echo 'FAIL: a nonempty release directory was replaced' >&2
+        exit 1
+    fi
+    [ -f "$WORK/publication/staging/asset" ]
+    [ ! -e "$WORK/publication/release/asset" ]
+    [ "$(cat "$WORK/publication/release/extra")" = unrelated ]
+)
+
 echo "stage-release: ok"

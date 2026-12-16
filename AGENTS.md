@@ -247,11 +247,11 @@ in it was verified.
 
 ### Testing a script
 
-A script whose `main` has effects ends with `if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi`. A test can
-then source it and replace only the system boundary (`sudo`, `lsblk`, the block-device test) with functions, so
+When a test needs to source a script with effects, end it with `if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi`.
+The test can then replace only the system boundary (`sudo`, `lsblk`, the block-device test) with functions, so
 every check and message under test is the real one. Run the sourced script in its own `bash` process, not in a
-function called from `if`, or `set -e` is off and the test proves nothing. Never test by cutting lines out of a
-script, and never add a switch to a script that turns a check off.
+function called from `if`, or `set -e` is off and the test proves nothing. A simple executable does not need to be
+sourceable. Never test by cutting lines out of a script, and never add a switch that turns a production check off.
 
 ## Runtime layout and invariants
 
