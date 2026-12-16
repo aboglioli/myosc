@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests the release steps against a stand-in for gh that keeps releases in a directory: a draft is created
 # once, each variant uploads its own files, differing variants and incomplete uploads are refused, a published
-# release is never changed, and "latest" only ever names the newest stable release.
+# release that holds files is never changed, and "latest" only ever names the newest stable release.
 
 set -euo pipefail
 
@@ -62,6 +62,11 @@ case $command in
         ;;
     download) cp "$release/assets/$2" "$4/" ;;
     edit)
+        if [ "$1" = --draft=true ]; then
+            printf 'draft=true\nprerelease=%s\n' "${2#--prerelease=}" > "$release/meta"
+            echo "edit $tag $*" >> "$GH_STATE/log"
+            exit 0
+        fi
         [ "$1" = --draft=false ]
         sed -i 's/^draft=true$/draft=false/' "$release/meta"
         if [ "$2" = --latest=true ]; then echo "$tag" > "$GH_STATE/latest"; fi
@@ -159,6 +164,15 @@ assert_refused "is published, not a draft" scripts/upload-release.sh "$TAG" "$WO
 assert_refused "is published, not a draft" scripts/publish-release.sh "$TAG" "$WORK/publish" workstation legacy-nvidia
 assert_refused "already published" scripts/draft-release.sh "$TAG"
 [ ! -s "$GH_STATE/log" ] || { echo "FAIL: a published release was changed" >&2; exit 1; }
+
+# A release created by hand is published before anything was built: empty, it becomes the draft.
+BY_HAND=2026.12.20.01-rc.1
+mkdir -p "$GH_STATE/$BY_HAND/assets"
+printf 'draft=false\nprerelease=false\n' > "$GH_STATE/$BY_HAND/meta"
+scripts/draft-release.sh "$BY_HAND" > /dev/null
+assert_log "edit $BY_HAND --draft=true --prerelease=true"
+[ "$(cat "$GH_STATE/$BY_HAND/meta")" = $'draft=true\nprerelease=true' ] || { echo "FAIL: the empty release is not a draft prerelease" >&2; exit 1; }
+rm -r "${GH_STATE:?}/$BY_HAND"
 
 NEXT=2026.12.22.01
 scripts/draft-release.sh "$NEXT" > /dev/null

@@ -265,6 +265,8 @@ same root and tree at the partition UUIDs derived from the hash. It compares the
 UKI to the standalone files and checks the build manifest against the signed image. Installed systems update from `releases/latest/download/` (`RELEASE_URL` in `config/image.conf`),
 which skips prereleases and drafts, so a release becomes the update target only when it is complete and signed.
 Running the workflow by hand builds one variant with throwaway keys and uploads nothing.
+Creating the release in GitHub instead of pushing the tag works too: the workflow takes over a published release that
+holds no files and makes it the draft; one that holds files is never changed.
 
 Each variant contributes the root, verity tree and verity signature as compressed partition images, the signed UKI,
 the compressed disk image to install from (split in `.partNN` files when it exceeds the 2000 MiB asset limit) and
