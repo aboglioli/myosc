@@ -57,7 +57,7 @@ mechanism in general terms.
 ```
 Containerfile        the build, one stage per step; only wires scripts and config together
 build.sh             host entry point: keys, podman build, variants, build args
-vm.sh                boots the newest image in qemu
+vm.sh                boots the selected image in qemu
 install-to-disk.sh   writes an image to a disk after verifying it
 plan-partitions.sh   previews first-boot partitioning for a disk size
 justfile             developer recipes (build, stage, vm, install, check)
@@ -106,8 +106,8 @@ placeholder means adding it to `apply-overlay.sh` and to `KNOWN_PLACEHOLDERS` in
 - **Removals.** `packages.remove` is applied with `rpm --erase --nodeps --noscripts`, deliberately skipping dnf's
   solver, only for boot-only tools an image booted from a signed UKI never runs. It skips packages that are not
   installed and fails if the rpm database itself fails. `audit-dependencies.sh` records requirements that dangle
-  afterwards (`unresolved-requirements.txt`); once a real build has been reviewed, turn that into an allowlist so a new
-  dangling requirement fails the build.
+  afterwards (`unresolved-requirements.txt`). `config/dependency-allowlist/workstation.txt` rejects new gaps. Review the
+  actual inventory of each new variant before adding its own allowlist; missing policy is report-only.
 - **Initrd.** Built from `config/initrd/packages.txt` plus `rootfs/`. `modules.txt` lists required modules; a leading
   `?` marks optional ones (algorithms that may be built in). A required module that does not exist fails the build, and
   the dependency closure is verified. The initrd has only bash, coreutils and util-linux: **no awk, grep, sed**.
@@ -115,8 +115,8 @@ placeholder means adding it to `apply-overlay.sh` and to `KNOWN_PLACEHOLDERS` in
 - **Seal.** `seal-root.sh` makes the erofs and verity tree; `sign-root-hash.sh` signs the root hash; `build-uki.sh`
   pins the hash on the command line of the signed UKI. `stage-release.sh` re-checks that the UKI pins the root hash it
   is about to publish, that the UKI's identity and signer are the expected ones, and that root, verity tree, signature
-  and disk image belong together. It reads UKI sections and the signer certificate with `scripts/uki-section.py`, not `objcopy`: `objcopy` exits 1 on a
-  real PE when its output is `/dev/null`. Tests that need a UKI must build a PE (`objcopy -O pei-x86-64`), never an ELF.
+  and disk image belong together. `scripts/uki-section.py` reads PE metadata; only `sbverify` authenticates the payload.
+  Test fixtures link an EFI application with `ld -mi386pep` and sign it with `sbsign`. Use mtools for offline ESP inspection.
 - **Root hygiene.** `snapshot-factory-etc.sh` moves `/etc` to `/usr/share/factory/etc`, drops what the installation
   leaves there (account-tool backups, `.pwd.lock`, the `brlapi.key` that its package generates at install time, the
   dnf5 state) and empties `/var`, `/tmp`, `/run`, `/dev`, `/proc` and `/sys`. `check-rootfs.sh` runs right after it
@@ -183,8 +183,8 @@ firmware -> systemd-boot -> signed UKI
 ### Partitions and A/B
 
 `config/partitions/*.conf`: ESP, root A and B (each with verity and a verity signature partition), data. The build
-set is the first four; the runtime set (all eight) ships in the root and initrd for first boot. The first four must
-keep `Type=` and `Label=` identical between the two sets or first boot would not match them. No test checks this yet; a drift check in `scripts/check-features.sh` would be a good addition.
+set is the first four; the runtime set (all eight) ships in the root and initrd for first boot. The build appends
+`disk-image/` fragments to the common types and sizes, overriding slot A's placeholder labels with versioned ones.
 **Root partitions are labelled `root-<version>`**: sysupdate reads the installed version from the label (`root-@v`).
 Never give a shipped slot a fixed name such as `root-a`. GPT labels are limited to 36 characters, which bounds the
 version string (`validate_version` enforces it: `-rc.N` and `-beta.N` fit, `-alpha.N` does not).
@@ -192,7 +192,7 @@ version string (`validate_version` enforces it: `-rc.N` and `-beta.N` fit, `-alp
 ### Data disk and secrets
 
 - `config/features/base/rootfs/usr/libexec/myosc/data-seal` enrols TPM2 against the signed PCR 11 policy, **proves the
-  TPM unlocks the disk** with `systemd-cryptsetup attach ... tpm2-device=auto,headless=yes,readonly`, creates or asks for
+  TPM unlocks the disk** with a token-only credential test without mounting it again, creates or asks for
   the recovery key, and only then kills the bootstrap slot, authorized by the recovery key. It is idempotent. Killing a
   slot must be authorized by a different slot.
 - The initrd unlock tries the bootstrap key first and falls back to the TPM, so a host keeps booting after `data-seal`.
@@ -200,8 +200,8 @@ version string (`validate_version` enforces it: `-rc.N` and `-beta.N` fit, `-alp
 - `find-data-partition` identifies the data partition from the root's PARTUUID (from the `roothash=` on the cmdline), on
   the same disk, and refuses ambiguity. Do not select by label alone: every myosc disk shares labels.
 - The bootstrap key is public in every release artifact (initrd on the ESP). A host is protected only after `data-seal`;
-  `myosc security-check` reports it. Only the booted disk's data partition is unlocked: there is no multi-disk pool
-  or extra-disk unlock yet (myosi has it, `myosi-data-attach`).
+  `myosc security-check` calls `data-seal --check` to verify retirement, TPM unlock and recovery enrollment.
+  Enrollment alone does not prove the operator has retained the recovery credential.
 
 ### The ESP
 
@@ -351,8 +351,8 @@ When a lesson from one applies to the other, port it and say so in the commit.
 - **The TPM2 slot of a volume in use is proven with `cryptsetup open --test-passphrase --token-only --token-type
   systemd-tpm2`.** A second `systemd-cryptsetup attach` of a mapped volume fails with "device in use", so a proof
   built on it can never pass on a running host.
-- **`user-create` refuses an existing account below UID 1000** before it touches its password: the distribution
-  ships accounts with ordinary-looking names.
+- **`user-create` refuses all existing accounts.** A locked password does not identify an interrupted creation.
+  Do not recycle IDs while their `/srv/users` state is present.
 - **`vm.sh` uses the 4 MB OVMF build.** The 2 MB build has no TPM support: the firmware measures nothing, every PCR
   stays zero, and sealing cannot be tested.
 - **`esp-check` proves three things:** `/efi` is the partition the firmware booted, that partition is on the disk of
@@ -363,8 +363,8 @@ When a lesson from one applies to the other, port it and say so in the commit.
 - **`myosc update` accepts a version and nothing else.** Passing arbitrary options through to `systemd-sysupdate`
   would let a caller disable verification or change the source.
 - **Network changes run under a NetworkManager checkpoint** (`CheckpointCreate` with a rollback timeout), so a change
-  that cuts the session off undoes itself. Do not go back to a rollback done by the script: the script may be the
-  thing that died.
+  that cuts the session off undoes itself. Both creation and deletion require a checkpoint. Restore the saved
+  uplink by UUID and refuse to delete profiles by display name.
 - **Subordinate ID ranges are appended, never rewritten.** Files of existing containers are owned by IDs of the
   first range.
 - **Scripts that compute a value in `$(...)` set `shopt -s inherit_errexit`,** and the Containerfile assigns the result
@@ -374,6 +374,7 @@ When a lesson from one applies to the other, port it and say so in the commit.
   cache key; without it a build after a key change reuses layers signed with the old key.
 - **A test that needs a UKI, a verity tree or a signed hash builds a real one** in its own file. There are no shared
   test helpers, and a stub that only looks like the artifact proves nothing about the checks.
+- **Interactive console exchanges are never logged**, even on failures. They include recovery material.
 - **`scripts/check-boot.sh` is the runtime proof** for boot, unlock, `/etc`, health and provisioning changes. State in
   the pull request whether it ran. It does not cover an update between two versions, real firmware or real TPMs.
 

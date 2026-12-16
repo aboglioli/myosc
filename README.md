@@ -21,6 +21,12 @@ needs no build: it lints every script, validates the feature directories and the
 `tests/`. `just check-boot` needs a built image: it boots it in a throwaway VM and checks first boot, the
 administrator account, sealing the data volume and a second boot that unlocks through the TPM.
 
+Local builds go into `out/builds/<variant>/<version>/`. Choose a new `MYOSC_VERSION` to rebuild without
+replacing an existing image. VM and installer default to the configured variant and require `MYOSC_VERSION`
+if it has more than one build. Set `VARIANT=custom` to select a `FEATURES=` build. Only use implicit local
+selection for your own builds; downloaded images require a signed manifest and space for a private copy.
+Release tests need `sbsigntools`, `mtools`, `dosfstools` and binutils with PE support.
+
 `vm.sh` needs the 4 MB OVMF firmware (`edk2-ovmf`), `swtpm` and KVM. The VM's SSH is reachable on the loopback of the build machine only (`ssh -p 2222 root@127.0.0.1` needs a key in
 the VM; password logins are off). `MYOSC_VM_NAME` gives a second VM its own disk, firmware variables and TPM.
 
@@ -68,9 +74,9 @@ config/
 | `initrd` | `install-packages.sh`, `assemble-initrd.sh`, `copy-initrd-modules.sh`, `pack-initrd.sh` | `initrd.cpio.zst` |
 | `sealed-root` | `seal-root.sh` | `root.erofs`, `root.verity`, `root.hash` |
 | `kernel-modules` | `build-kernel-modules.sh`, `sign-kernel-modules.sh` (signing runs in `rootfs`) | Signed module RPMs |
-| `image` | `build-boot-chain.sh`, `build-uki.sh`, `build-disk-image.sh` | Signed boot files, `myosc_<version>_x86-64.raw` |
+| `image` | `build-boot-chain.sh`, `build-uki.sh`, `build-disk-image.sh` | Signed boot files, `myosc-<variant>_<version>_x86-64.raw` |
 
-`./build.sh image` produces in `out/`: the disk image, the signed UKI (`.efi`), `boot.der` (the signing
+`./build.sh image` produces in `out/builds/<variant>/<version>/`: the disk image, the signed UKI (`.efi`), `boot.der` (the signing
 certificate), the sealed root files and `root.verity-sig`. `./build.sh rootfs` and `./build.sh initrd`
 build one stage into a local image to inspect it.
 
@@ -216,7 +222,8 @@ and `/etc/myosc/just` is imported, so a feature adds recipes by shipping a file.
 | network | `network`, `wifi`, `firewall`, `bridge-create`, `bridge-status`, `bridge-delete` |
 
 `user-create <name>` creates an administrator: `wheel`, plus the hardware and virtualization groups that exist on
-the host. `user-create <name> user` creates an ordinary account with no extra group, for a person or a workload.
+the host. Existing accounts are refused, even if locked. After an interrupted creation, inspect the account,
+groups and storage before setting its password. `user-create <name> user` creates an ordinary account with no extra group, for a person or a workload.
 Either can be run again for an account whose creation stopped before it had a password. `root-lock` locks the root
 password; it must be run with `sudo` from the account of an administrator who can log in, so the account that
 keeps access is the one proven to work. `provision` lists what a new host still needs (an administrator, a sealed
@@ -250,7 +257,8 @@ prepares: `2026.01.02.01-rc.1`, then `2026.01.02.02` as the release.
 Before a file is staged, `stage-release.sh` proves that the pieces belong together: the UKI names exactly one root
 hash and is signed by the boot certificate, its embedded identity is this image, variant and version, the root
 hash signature verifies against that certificate, the verity tree verifies the root, and the disk image holds the
-same root and tree at the partition UUIDs derived from the hash. Installed systems update from `releases/latest/download/` (`RELEASE_URL` in `config/image.conf`),
+same root and tree at the partition UUIDs derived from the hash. It compares the signature partition and ESP
+UKI to the standalone files and checks the build manifest against the signed image. Installed systems update from `releases/latest/download/` (`RELEASE_URL` in `config/image.conf`),
 which skips prereleases and drafts, so a release becomes the update target only when it is complete and signed.
 Running the workflow by hand builds one variant with throwaway keys and uploads nothing.
 
@@ -269,8 +277,8 @@ Four secrets are base64 files from `keys/`: `MYOSC_BOOT_KEY` (`boot.key`), `MYOS
 `MYOSC_PCR_KEY` (`pcr.key`) and `MYOSC_DATA_KEY` (`data.key`). A release build refuses to create keys: it fails when one
 is missing, and `scripts/restore-keys.sh` checks that they belong together and that the certificate is not about to
 expire. Set the repository variable `MYOSC_BOOT_FINGERPRINT` to the SHA-256 fingerprint of `boot.crt`
-(`openssl x509 -in keys/boot.crt -noout -fingerprint -sha256`): a release then refuses any other certificate, so
-a replaced secret cannot sign a release that installed hosts would reject. A fifth secret, `MYOSC_MANIFEST_KEY`, is the
+(`openssl x509 -in keys/boot.crt -noout -fingerprint -sha256`) and `MYOSC_PCR_FINGERPRINT` to the first field of
+`openssl pkey -in keys/pcr.key -pubout -outform DER | sha256sum`. Tag builds require both pins and reject mismatches. A fifth secret, `MYOSC_MANIFEST_KEY`, is the
 private half of the update manifest key.
 
 ```bash
