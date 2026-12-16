@@ -114,7 +114,8 @@ placeholder means adding it to `apply-overlay.sh` and to `KNOWN_PLACEHOLDERS` in
   Write initrd scripts in bash builtins.
 - **Seal.** `seal-root.sh` makes the erofs and verity tree; `sign-root-hash.sh` signs the root hash; `build-uki.sh`
   pins the hash on the command line of the signed UKI. `stage-release.sh` re-checks that the UKI pins the root hash it
-  is about to publish. It reads the UKI's `.cmdline` with `scripts/uki-cmdline.py`, not `objcopy`: `objcopy` exits 1 on a
+  is about to publish, that the UKI's identity and signer are the expected ones, and that root, verity tree, signature
+  and disk image belong together. It reads UKI sections and the signer certificate with `scripts/uki-section.py`, not `objcopy`: `objcopy` exits 1 on a
   real PE when its output is `/dev/null`. Tests that need a UKI must build a PE (`objcopy -O pei-x86-64`), never an ELF.
 - **Root hygiene.** `snapshot-factory-etc.sh` moves `/etc` to `/usr/share/factory/etc`, drops what the installation
   leaves there (account-tool backups, `.pwd.lock`, the `brlapi.key` that its package generates at install time, the
@@ -252,12 +253,19 @@ with `set positional-arguments`. Rules:
   `config/trust/manifest-keyring.pgp`, private half in the secret `MYOSC_MANIFEST_KEY`). The generator refuses to
   overwrite the keyring: replacing it in one step strands every installed host. Rotation needs an image that trusts
   both keys first.
-- Release workflow (`release.yml`): a tag `YYYY.MM.DD.NN` or `-rc.N` / `-beta.N` starts it. `plan` runs checks,
-  validates the tag and creates a **draft** release; `build` is a matrix over `config/variants` and uploads each
-  variant with `SHA256SUMS.<variant>` after comparing remote asset names and sizes; `publish` merges the manifests,
-  signs `SHA256SUMS` (`SHA256SUMS.gpg`), checks that the release holds exactly the listed files, deletes the partial
-  manifests, publishes, and sets `latest` on the highest stable tag. Only a push event on a tag publishes; a manual run
-  builds one variant with throwaway keys and uploads nothing.
+- Release workflow (`release.yml`): a tag `YYYY.MM.DD.NN` or `-rc.N` / `-beta.N` starts it. `plan` runs checks and
+  validates the tag with a read-only token; `draft` is the only job before the builds that may write, and creates the
+  **draft** release after checking the tag is a commit of `main`; `build` is a matrix over `config/variants` and
+  uploads each variant with `scripts/upload-release.sh`, which compares the digests GitHub reports; `publish` runs
+  `scripts/publish-release.sh`, serialized across runs: it merges the manifests, signs `SHA256SUMS`, checks that the
+  release holds exactly the listed files with the listed digests, publishes, and sets `latest` on the highest stable
+  tag. The token is passed to the steps that need it, never job-wide. Only a push event on a tag publishes; a manual
+  run builds one variant with throwaway keys and uploads nothing.
+- Every script that changes a release goes through `scripts/lib/github-release.sh` and refuses a release that is not
+  a draft. A published release is never edited: installed hosts may already have read its manifest.
+- `systemd` and `sort -V` order `X.NN-rc.1` **after** `X.NN`. A candidate takes a lower `NN` than its release.
+- Actions are pinned to commit SHAs and `actionlint` runs in `check.yml`. Branch protection and the tag ruleset are
+  repository settings only the owner can set; the workflow's own check that a tag is on `main` is the fallback.
 - GitHub release assets are limited to 2000 MiB each: `stage-release.sh` splits the disk image into `.partNN` files
   of `PART_SIZE`. The installer joins them. If a root approaches the limit, raise compression before splitting more.
 - `stage-release.sh` requires an empty or new release directory, checks required artifacts, and finishes with
@@ -319,3 +327,57 @@ the sysext layer, `myosi-data-attach` (multi-disk LUKS and btrfs pool), `bridge-
 there first. Differences to keep straight: myosc has no sysexts (features are built into one image per variant), builds
 from a `Containerfile`, mounts `/efi` by boot PARTUUID, verifies a signed manifest, and gates blessing on a health check.
 When a lesson from one applies to the other, port it and say so in the commit.
+
+## Rules for boot, unlock, releases and operator commands
+
+- **Initrd units chain with `Requires=`, not only `After=`.** Ordering alone lets a later unit start after an earlier
+  one failed, and the system would switch root onto a half-assembled `/etc`. `sysroot-etc.mount` is also
+  `RequiredBy=initrd-switch-root.target`. `systemd-repart.service` is the one link that stays `Wants=`: it
+  conflicts with `initrd-switch-root.target`, and a required unit that conflicts with the target makes
+  `initrd-cleanup.service` fail and the boot stop in the emergency shell. `apply-etc-reset` is the exception inside the chain: it always exits 0 and
+  keeps a path it could not remove in the queue, because a reset that fails must not stop the boot.
+- **Ask `lsblk` about one device with `--nodeps`.** Without it the device mapped on top of a partition (the verity
+  root, an opened LUKS volume) is listed too, and in list output it comes first, so `head -n1` returns the wrong line.
+- **The initrd asks nothing until it has to.** `unlock-data` and `unlock-pool-members` try the bootstrap key and the
+  TPM with `headless=yes,tries=1` first, and prompt only for what is still locked. A prompt on a host without a
+  console is a hang.
+- **`bootstrap-key-state <device>` is the one place that decides whether the published key still opens a volume.**
+  `data-seal`, `security-check` and `provision` all call it. It reads cryptsetup's exit status (2 is a wrong key),
+  never its messages, and anything it cannot decide is an error, not "retired".
+- **Every key-file or passphrase test of a LUKS volume passes `--disable-external-tokens`.** Otherwise `cryptsetup
+  open` unlocks through the TPM2 token before it looks at the key, and reports the TPM2 slot as the one the key
+  opened. A loop that removes "the slot the bootstrap key opens" then removes the TPM2 slot. `data-seal` also
+  refuses to remove the slot of the TPM2 token or of the recovery key, whatever the test says.
+- **The TPM2 slot of a volume in use is proven with `cryptsetup open --test-passphrase --token-only --token-type
+  systemd-tpm2`.** A second `systemd-cryptsetup attach` of a mapped volume fails with "device in use", so a proof
+  built on it can never pass on a running host.
+- **`user-create` refuses an existing account below UID 1000** before it touches its password: the distribution
+  ships accounts with ordinary-looking names.
+- **`vm.sh` uses the 4 MB OVMF build.** The 2 MB build has no TPM support: the firmware measures nothing, every PCR
+  stays zero, and sealing cannot be tested.
+- **`esp-check` proves three things:** `/efi` is the partition the firmware booted, that partition is on the disk of
+  the running root, and its PARTUUID is unique among attached disks. Every command that writes to the ESP runs it.
+- **Operator commands that take arguments are scripts in `libexec`, called with `"$@"`.** `scripts/check-recipes.sh`
+  fails `just check` when a recipe interpolates one of its parameters, and when the shipped recipe files do not parse
+  together.
+- **`myosc update` accepts a version and nothing else.** Passing arbitrary options through to `systemd-sysupdate`
+  would let a caller disable verification or change the source.
+- **Network changes run under a NetworkManager checkpoint** (`CheckpointCreate` with a rollback timeout), so a change
+  that cuts the session off undoes itself. Do not go back to a rollback done by the script: the script may be the
+  thing that died.
+- **Subordinate ID ranges are appended, never rewritten.** Files of existing containers are owned by IDs of the
+  first range.
+- **Scripts that compute a value in `$(...)` set `shopt -s inherit_errexit`,** and the Containerfile assigns the result
+  of `feature-files.sh` to a variable before using it. A failing command substitution inside another command's
+  arguments is otherwise ignored, and the build continues with an empty list.
+- **`KEYS_IDENTITY`** is a build argument made of the public halves of the keys. Secrets are not part of the build
+  cache key; without it a build after a key change reuses layers signed with the old key.
+- **A test that needs a UKI, a verity tree or a signed hash builds a real one** in its own file. There are no shared
+  test helpers, and a stub that only looks like the artifact proves nothing about the checks.
+- **`scripts/check-boot.sh` is the runtime proof** for boot, unlock, `/etc`, health and provisioning changes. State in
+  the pull request whether it ran. It does not cover an update between two versions, real firmware or real TPMs.
+
+Open decisions that belong to the owner, deliberately not taken here: separate offline PK/KEK keys instead of one
+boot certificate, a passphrase-only or TPM-plus-PIN unlock mode, the group set of an administrator, a variant without
+`devel` or `desktop` for servers, gaming defaults, and tracking the hash of each factory file so `etc-list` can tell a
+file the host changed from one that an older image shipped differently.
