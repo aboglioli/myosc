@@ -13,9 +13,10 @@
 set -euo pipefail
 shopt -s inherit_errexit
 
-readonly LOADER_PARTITION_VARIABLE=${LOADER_PARTITION_VARIABLE:-/sys/firmware/efi/efivars/LoaderDevicePartUUID-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f}
+# shellcheck source=config/features/base/rootfs/usr/libexec/myosc/efi-constants.sh
+source "${BASH_SOURCE[0]%/*}/efi-constants.sh"
+readonly LOADER_PARTITION_VARIABLE=${LOADER_PARTITION_VARIABLE:-$EFI_LOADER_PARTITION}
 readonly COMMAND_LINE_FILE=${COMMAND_LINE_FILE:-/proc/cmdline}
-readonly UUID_PATTERN='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 
 die() {
     echo "myosc: $*" >&2
@@ -59,7 +60,7 @@ main() {
     mountpoint --quiet /efi || die "/efi is not mounted"
     [ -r "$LOADER_PARTITION_VARIABLE" ] || die "the boot loader did not report which partition it was loaded from; not touching /efi"
     booted=$(tail -c +5 "$LOADER_PARTITION_VARIABLE" | tr -d '\0' | tr 'A-F' 'a-f')
-    [[ $booted =~ $UUID_PATTERN ]] || die "the boot loader reported no usable partition identifier"
+    [[ $booted =~ $EFI_PARTUUID_PATTERN ]] || die "the boot loader reported no usable partition identifier"
     esp=$(the_partition "$booted" "the partition this system booted from")
     source=$(findmnt --noheadings --output SOURCE /efi) || die "cannot find what is mounted on /efi"
     [ "$(realpath -- "$source")" = "$(realpath -- "$esp")" ] || die "/efi ($source) is not the partition this system booted from ($esp)"

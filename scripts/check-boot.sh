@@ -19,10 +19,11 @@ umask 077
 
 cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/.."
 
+source config/features/base/rootfs/usr/libexec/myosc/efi-constants.sh
+
 readonly VM_NAME=check-boot
 # Keep AF_UNIX paths below the kernel limit even in deeply nested worktrees.
 readonly SOCKET=out/$VM_NAME.serial
-readonly TRIAL_VARIABLE=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 readonly TEST_USER=checkadmin
 readonly TEST_PASSWORD=check-boot-only
 export MYOSC_VM_NAME=$VM_NAME MYOSC_SERIAL_SOCKET=$SOCKET
@@ -69,7 +70,7 @@ reboot_guest() {
 
 check_healthy_boot() {
     guest "the health check passes" "/usr/libexec/myosc/health-check"
-    guest "any counted boot finished blessing" "[ ! -e $TRIAL_VARIABLE ] || systemctl is-active --quiet systemd-bless-boot.service"
+    guest "any counted boot finished blessing" "[ ! -e $EFI_BOOT_COUNT_PATH ] || systemctl is-active --quiet systemd-bless-boot.service"
     guest "no unit failed" 'failed=$(systemctl --failed --no-legend --plain); echo "$failed"; [ -z "$failed" ]'
     guest "SELinux enforces and denied nothing" '[ "$(getenforce)" = Enforcing ] && ! journalctl --boot --grep "avc: +denied" --quiet --lines=20'
     guest "/efi is the boot partition" "/usr/libexec/myosc/esp-check"

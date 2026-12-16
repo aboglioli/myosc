@@ -6,13 +6,15 @@
 
 set -euo pipefail
 
-readonly LOADER_PARTITION_VARIABLE=${LOADER_PARTITION_VARIABLE:-/sys/firmware/efi/efivars/LoaderDevicePartUUID-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f}
+# shellcheck source=config/features/base/rootfs/usr/libexec/myosc/efi-constants.sh
+source "${BASH_SOURCE[0]%/*}/../../../libexec/myosc/efi-constants.sh"
+readonly LOADER_PARTITION_VARIABLE=${LOADER_PARTITION_VARIABLE:-$EFI_LOADER_PARTITION}
 
 main() {
     local output=${1:?usage: myosc-esp-mount <generator-directory>} uuid
     [ -r "$LOADER_PARTITION_VARIABLE" ] || exit 0
     uuid=$(tail -c +5 "$LOADER_PARTITION_VARIABLE" | tr -d '\0' | tr 'A-F' 'a-f')
-    [[ $uuid =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || exit 0
+    [[ $uuid =~ $EFI_PARTUUID_PATTERN ]] || exit 0
 
     mkdir -p "$output/local-fs.target.wants"
     cat > "$output/efi.mount" <<UNIT

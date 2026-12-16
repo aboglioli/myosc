@@ -29,6 +29,7 @@ source "$LIB_DIR/partition-uuid.sh"
 # shellcheck source=lib/version.sh
 source "$LIB_DIR/version.sh"
 
+readonly ESP_PARTITION_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
 readonly ASSET_LIMIT_BYTES=${ASSET_LIMIT_BYTES:-$((2000 * 1024 * 1024))}
 readonly PART_BYTES=${PART_BYTES:-$((1900 * 1024 * 1024))}
 workdir=
@@ -205,7 +206,7 @@ main() {
     require_disk_holds "$image" "$verity_uuid" "$artifacts/root.verity"
     require_disk_holds "$image" "root-$version-verity-sig" "$artifacts/root.verity-sig" name
     local esp
-    esp=$(partition_start_bytes type c12a7328-f81f-11d2-ba4b-00a0c93ec93b 1)
+    esp=$(partition_start_bytes type "$ESP_PARTITION_TYPE" 1)
     mcopy -i "$image@@$esp" "::/EFI/Linux/$(basename "$uki")" - | cmp --silent - "$uki" \
         || die "The disk ESP does not contain the staged UKI"
 
