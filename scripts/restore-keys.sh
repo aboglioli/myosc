@@ -12,11 +12,14 @@
 #              BOOT_FINGERPRINT (optional): the SHA-256 fingerprint the boot certificate must have
 
 set -euo pipefail
+shopt -s inherit_errexit
 
 LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
 
 # shellcheck source=lib/console.sh
 source "$LIB_DIR/console.sh"
+# shellcheck source=lib/fingerprint.sh
+source "$LIB_DIR/fingerprint.sh"
 
 readonly DATA_KEY_BYTES=32
 staging=
@@ -28,10 +31,6 @@ restore() {
     [ -s "$file" ] || fatal "$variable is empty"
 }
 
-normalized_fingerprint() {
-    tr -d ':[:space:]' <<< "${1#*=}" | tr 'A-F' 'a-f'
-}
-
 validate_keys() {
     local keys=$1 certificate_key private_key fingerprint pcr_fingerprint
     certificate_key=$(openssl x509 -in "$keys/boot.crt" -noout -pubkey 2> /dev/null) || fatal "boot.crt is not a certificate"
@@ -41,13 +40,12 @@ validate_keys() {
     openssl x509 -in "$keys/boot.crt" -noout -checkend 0 > /dev/null || fatal "boot.crt has expired"
     openssl pkey -in "$keys/pcr.key" -noout 2> /dev/null || fatal "pcr.key is not a private key"
     [ "$(stat -c %s "$keys/data.key")" -eq "$DATA_KEY_BYTES" ] || fatal "data.key must be $DATA_KEY_BYTES bytes"
-    fingerprint=$(openssl x509 -in "$keys/boot.crt" -noout -fingerprint -sha256) || fatal "Cannot read the fingerprint of boot.crt"
-    fingerprint=$(normalized_fingerprint "$fingerprint")
-    if [ -n "${BOOT_FINGERPRINT:-}" ] && [ "$fingerprint" != "$(normalized_fingerprint "$BOOT_FINGERPRINT")" ]; then
+    fingerprint=$(certificate_sha256 pem "$keys/boot.crt") || fatal "Cannot read the fingerprint of boot.crt"
+    if [ -n "${BOOT_FINGERPRINT:-}" ] && ! sha256_matches_pin "$fingerprint" "$BOOT_FINGERPRINT"; then
         fatal "boot.crt is not the expected certificate: its fingerprint is $fingerprint"
     fi
-    pcr_fingerprint=$(openssl pkey -in "$keys/pcr.key" -pubout -outform DER | sha256sum | cut -d' ' -f1) || return 1
-    if [ -n "${PCR_FINGERPRINT:-}" ] && [ "$pcr_fingerprint" != "$(normalized_fingerprint "$PCR_FINGERPRINT")" ]; then
+    pcr_fingerprint=$(public_key_sha256 "$keys/pcr.key") || fatal "Cannot read the public key of pcr.key"
+    if [ -n "${PCR_FINGERPRINT:-}" ] && ! sha256_matches_pin "$pcr_fingerprint" "$PCR_FINGERPRINT"; then
         fatal 'unexpected TPM policy public key'
     fi
     if [ -n "${MYOSC_REQUIRE_KEYS:-}" ] && { [ -z "${BOOT_FINGERPRINT:-}" ] || [ -z "${PCR_FINGERPRINT:-}" ]; }; then
@@ -58,10 +56,10 @@ validate_keys() {
 }
 
 restore_all() {
-    restore BOOT_KEY "$staging/boot.key" || return 1
-    restore BOOT_CRT "$staging/boot.crt" || return 1
-    restore PCR_KEY "$staging/pcr.key" || return 1
-    restore DATA_KEY "$staging/data.key" || return 1
+    restore BOOT_KEY "$staging/boot.key"
+    restore BOOT_CRT "$staging/boot.crt"
+    restore PCR_KEY "$staging/pcr.key"
+    restore DATA_KEY "$staging/data.key"
     validate_keys "$staging"
 }
 
@@ -72,7 +70,7 @@ main() {
     chmod 700 "$keys"
     staging=$(mktemp -d "$keys/.restore.XXXXXX")
     trap 'rm -rf "$staging"' EXIT
-    restore_all || exit 1
+    restore_all
     chmod 600 "$staging"/*
     for file in boot.key boot.crt pcr.key data.key; do
         mv --force "$staging/$file" "$keys/$file"
