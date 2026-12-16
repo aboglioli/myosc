@@ -23,13 +23,20 @@ cat > "$work/ip" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
     'link show br0') exit 1 ;;
-    '-o addr show dev br0 scope global')
-        if [ "${FAIL:-}" = address ]; then echo '1: br0 inet 192.0.2.20/24'; else echo '1: br0 inet 192.0.2.10/24'; fi
-        [ "${FAIL:-}" = autoconf ] || echo '1: br0 inet6 2001:db8::b/64 scope global dynamic noprefixroute' ;;
-    '-o addr show dev lo scope global')
-        echo '2: lo inet 192.0.2.10/24'
+    '-o addr show dev br0 scope global'*)
+        if [ "$#" = 7 ] && [ -z "${ONLY6:-}" ]; then
+            if [ "${FAIL:-}" = address ]; then echo '1: br0 inet 192.0.2.20/24'; else echo '1: br0 inet 192.0.2.10/24'; fi
+        fi
+        case ${FAIL:-} in
+            autoconf) ;;
+            unrelated) if [ "${9:-}" != 2001:db8::a/64 ]; then echo '1: br0 inet6 fd00::b/64 scope global dynamic noprefixroute'; fi ;;
+            *) echo "1: br0 inet6 2001:db8::b/64 scope global dynamic ${FAIL:-} noprefixroute" ;;
+        esac ;;
+    '-o addr show dev lo scope global'*)
+        if [ -z "${ONLY6:-}" ]; then echo '2: lo inet 192.0.2.10/24'; fi
         echo '2: lo inet6 2001:db8::a/64 scope global dynamic noprefixroute' ;;
-    '-4 route show default dev '*) echo default ;;
+    '-4 route show default dev '*) if [ -z "${ONLY6:-}" ]; then echo default; fi ;;
+    '-6 route show default dev '*) if [ "${FAIL:-}:$6" != route6:br0 ]; then echo default; fi ;;
 esac
 STUB
 cat > "$work/busctl" <<'STUB'
@@ -48,7 +55,7 @@ refused create '--name=br0;bad'
 refused delete
 FAIL=CheckpointCreate refused create --iface=lo
 if grep -q 'con add' "$LOG"; then exit 1; fi
-for failure in address autoconf CheckpointDestroy; do
+for failure in address autoconf tentative dadfailed deprecated temporary unrelated route6 CheckpointDestroy; do
     FAIL=$failure refused create --iface=lo
     grep -q CheckpointRollback "$LOG"
     [ ! -e "$state" ]
@@ -71,5 +78,11 @@ done
 bridge-setup delete
 grep -Fxq "con up uuid $OLD" "$LOG"
 grep -Fxq "con delete uuid $PORT uuid $MASTER" "$LOG"
+[ ! -e "$state" ]
+export ONLY6=yes PORT=
+: > "$LOG"
+bridge-setup create --iface=lo
+read -r old MASTER PORT iface < "$state"
+bridge-setup delete
 [ ! -e "$state" ]
 echo 'bridge-setup: ok'

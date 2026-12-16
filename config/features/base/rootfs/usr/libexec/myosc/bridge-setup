@@ -49,35 +49,40 @@ copy_settings() {
     nmcli connection modify uuid "$to" "${settings[@]}"
 }
 
-# Preserve the addresses used by existing management sessions, not just any global address.
+# A new profile can change the IPv6 interface ID. Let ip match the original network
+# bits (including non-byte-aligned prefixes); a /128 still requires an exact match.
 addresses() {
-    ip -o addr show dev "$1" scope global | awk '!/ temporary / && !($3 == "inet6" && / dynamic /) { print $4 }'
-}
-
-# An autoconfigured IPv6 address is derived per profile, so a new profile gets a different one.
-autoconfigured6() {
-    ip -o addr show dev "$1" scope global | awk '!/ temporary / && $3 == "inet6" && / dynamic / { print $4 }'
+    local device=$1
+    shift
+    ip -o addr show dev "$device" scope global "$@" | awk '
+        / (temporary|tentative|dadfailed|deprecated) / { next }
+        $3 == "inet6" && / dynamic / { print "prefix", $4; next }
+        { print "exact", $4 }
+    '
 }
 
 remember_link() {
     expected=$(addresses "$1")
-    autoconf6=$(autoconfigured6 "$1")
-    [ -n "$expected$autoconf6" ] || die "no active global address on $1"
+    [ -n "$expected" ] || die "no active global address on $1"
     default4=$(ip -4 route show default dev "$1")
     default6=$(ip -6 route show default dev "$1")
 }
 
 wait_for_link() {
-    local target=$1 current address missing
+    local target=$1 current kind address candidates missing
     SECONDS=0
     while [ "$SECONDS" -lt "$UPLINK_TIMEOUT" ]; do
         current=$(addresses "$target")
         missing=no
-        while read -r address; do
-            [ -n "$address" ] || continue
-            grep -Fxq -- "$address" <<< "$current" || missing=yes
+        while read -r kind address; do
+            if [ "$kind" = prefix ]; then
+                candidates=$(addresses "$target" to "$address")
+                grep -q '^prefix ' <<< "$candidates" || missing=yes
+            else
+                grep -Fxq -- "exact $address" <<< "$current" || missing=yes
+            fi
         done <<< "$expected"
-        if [ "$missing" = no ] && { [ -z "$autoconf6" ] || [ -n "$(autoconfigured6 "$target")" ]; } \
+        if [ "$missing" = no ] \
             && { [ -z "$default4" ] || [ -n "$(ip -4 route show default dev "$target")" ]; } \
             && { [ -z "$default6" ] || [ -n "$(ip -6 route show default dev "$target")" ]; }; then
             return

@@ -373,9 +373,11 @@ mounting the overlay on the next boot (the layer is never edited while mounted),
 arguments reach scripts as arguments, never spliced into shell text; `just check` enforces it.
 
 `myosc bridge-create` carries over the static address, routes and DNS of the profile it replaces. It changes the
-network under a NetworkManager checkpoint: if the bridge does not carry the uplink's address in time, or the command
-is interrupted, NetworkManager itself restores the previous state, even when the session that ran it was cut off.
-`bridge-delete` puts back the profile the bridge replaced.
+network under a NetworkManager checkpoint. Creation and deletion require the original IPv4 and static IPv6
+addresses, a usable dynamic IPv6 address on each original dynamic prefix, and any previous default routes.
+If these checks time out or the command is interrupted before commit, NetworkManager rolls back the change.
+A new dynamic IPv6 address can still disconnect an SSH session. Use a console or another management path
+if you rely on that address. `bridge-delete` puts back the profile the bridge replaced.
 
 ## Qualifying a host
 
