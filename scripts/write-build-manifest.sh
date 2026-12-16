@@ -59,6 +59,7 @@ sha256_of() {
 main() {
     local root=$1 esp=$2 output=$3
     local root_hash kernel certificate keyring features_json repositories packages
+    mkdir -p "$(dirname "$output")"
     local -a features
     read -ra features <<< "$FEATURES"
 

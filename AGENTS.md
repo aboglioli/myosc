@@ -93,9 +93,14 @@ placeholder means adding it to `apply-overlay.sh` and to `KNOWN_PLACEHOLDERS` in
 
 ## Build pipeline
 
-`./build.sh image` runs `podman build --target artifacts --output type=local`. Stages: `toolbox` (tools and repos),
-`feature-definitions`, `kernel-modules`, `rootfs`, `initrd`, `sealed-root`, `image`, `artifacts`. `./build.sh rootfs`
-(or `kernel-modules`, `initrd`, `sealed-root`) stops at a stage and tags a local image for inspection.
+`./build.sh image` runs `podman build --target image`, then `scripts/export-artifacts.sh` in a container of that
+image with the output directory mounted. Stages: `toolbox` (tools and repos), `feature-definitions`,
+`kernel-modules`, `rootfs`, `initrd`, `sealed-root`, `image`. `./build.sh rootfs` (or `kernel-modules`, `initrd`,
+`sealed-root`) stops at a stage and tags a local image for inspection.
+
+Files leave the build through that export, never through a stage or a build step. A step that writes a large file
+saves it as a layer, which costs minutes for gigabytes, and a cached step writes nothing: the disk image is
+therefore written by the export, straight into the output directory.
 
 - **Kernel.** `build-kernel-modules.sh` resolves the newest kernel in the repositories once and writes it to
   `kernel-version`; `install-packages.sh` installs exactly that kernel (`KERNEL_VERSION_FILE`). Modules and root can

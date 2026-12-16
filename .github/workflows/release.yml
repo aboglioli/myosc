@@ -148,9 +148,8 @@ jobs:
           PCR_FINGERPRINT: ${{ vars.MYOSC_PCR_FINGERPRINT }}
         run: scripts/restore-keys.sh keys
 
-      - name: Make room for the build
+      - name: Configure the container storage
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache
           sudo mkdir -p /mnt/containers /etc/containers
           printf '[storage]\ndriver = "overlay"\nrunroot = "/run/containers/storage"\ngraphroot = "/mnt/containers"\n' | sudo tee /etc/containers/storage.conf > /dev/null
           sudo podman info --format '{{.Store.GraphRoot}}'
