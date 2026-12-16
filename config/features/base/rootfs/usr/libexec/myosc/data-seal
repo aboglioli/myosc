@@ -38,7 +38,7 @@ enroll_tpm() {
 tpm_slot() {
     local device=$1 answer
     answer=$(LC_ALL=C cryptsetup open --test-passphrase --verbose --token-only --token-type systemd-tpm2 "$device" 2>&1) \
-        || die "the TPM2 slot does not unlock the volume; the bootstrap key stays"
+        || die "the TPM2 slot does not unlock the volume"
     [[ $answer =~ Key\ slot\ ([0-9]+)\ unlocked ]] || die "cannot tell which key slot the TPM2 opens on $device"
     echo "${BASH_REMATCH[1]}"
 }
@@ -90,15 +90,22 @@ recovery_key() {
 main() {
     local device state key tpm recovery slot removed=0
     [ "$(id -u)" -eq 0 ] || die "run this with sudo"
-    if [ ! -t 0 ] || [ ! -t 2 ]; then die "run this in a terminal: it shows a recovery key that must be written down"; fi
+    case ${1:-} in
+        --check) ;;
+        '') if [ ! -t 0 ] || [ ! -t 2 ]; then die "run this in a terminal: it shows a recovery key that must be written down"; fi ;;
+        *) die 'usage: data-seal [--check]' ;;
+    esac
     device=$("$LIBEXEC/data-device")
     state=$("$LIBEXEC/bootstrap-key-state" "$device")
     if [ "$state" = retired ]; then
         has_enrollment "$device" tpm2 || die "the bootstrap key is gone but no TPM2 slot exists on $device"
-        echo "The bootstrap key no longer unlocks $device; nothing to do."
+        has_enrollment "$device" recovery || die "no recovery slot on $device; arrange independent recovery before rebooting"
+        tpm_slot "$device" > /dev/null
+        echo "Bootstrap retired, TPM unlock verified and recovery enrolled on $device; nothing to do."
         return
     fi
 
+    [ "${1:-}" != --check ] || die 'the bootstrap key still opens the volume'
     enroll_tpm "$device"
     tpm=$(tpm_slot "$device")
     key=$(recovery_key "$device" "${state#slot }")

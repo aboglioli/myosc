@@ -7,7 +7,8 @@
 # already has are never changed: files written by its containers keep their owners. Running it again changes
 # nothing once the account is set up.
 #
-# Usage: container-user-setup <name> [--linger]
+# Usage: container-user-setup <name> [--linger|--check]
+#   --check    validate the ranges and state directory without changing them
 #   --linger   let the account's services run without a login, as containers started at boot need
 # Environment: TARGET_IDS (default 1000000), SUBUID_FILE, SUBGID_FILE, USERS_DIR (default /srv/users)
 
@@ -29,27 +30,26 @@ die() {
 
 # allocated <file> <name> <uid>: how many subordinate IDs the account holds; fails on a malformed file.
 allocated() {
-    local file=$1 name=$2 uid=$3 owner start count total=0
-    [ -r "$file" ] || { echo 0; return; }
-    while IFS=: read -r owner start count; do
-        [ -n "$owner" ] || continue
-        { [[ $start =~ ^[0-9]+$ ]] && [[ $count =~ ^[0-9]+$ ]]; } || die "$file has a line that is not owner:start:count"
-        if [ "$owner" = "$name" ] || [ "$owner" = "$uid" ]; then total=$((total + count)); fi
-    done < "$file"
-    echo "$total"
+    local file=$1 name=$2 uid=$3
+    sort -t: -k2,2n "$file" | awk -F: -v name="$name" -v uid="$uid" '
+        !NF || /^#/ { next }
+        NF != 3 || !$1 || $2 !~ /^[1-9][0-9]*$/ || $3 !~ /^[1-9][0-9]*$/ || $2 + $3 > 4294967295 {
+            print "invalid record: expected owner:start:count" > "/dev/stderr"; exit 1
+        }
+        $2 < end { print "overlapping subordinate IDs" > "/dev/stderr"; exit 1 }
+        { end = $2 + $3 }
+        $1 == name || $1 == uid { total += $3 }
+        END { printf "%.0f\n", total }
+    '
 }
 
 # first_free_id: the first ID above every range of both files, so a new range overlaps none of them.
 first_free_id() {
-    local file start count next=$FIRST_SUBORDINATE_ID
-    for file in "$SUBUID_FILE" "$SUBGID_FILE"; do
-        [ -r "$file" ] || continue
-        while IFS=: read -r _ start count; do
-            { [[ $start =~ ^[0-9]+$ ]] && [[ $count =~ ^[0-9]+$ ]]; } || continue
-            [ "$((start + count))" -le "$next" ] || next=$((start + count))
-        done < "$file"
-    done
-    echo "$next"
+    awk -F: -v first="$FIRST_SUBORDINATE_ID" '
+        !NF || /^#/ { next }
+        $2 + $3 > first { first = $2 + $3 }
+        END { printf "%.0f\n", first }
+    ' "$SUBUID_FILE" "$SUBGID_FILE"
 }
 
 grow_subordinate_ids() {
@@ -70,6 +70,7 @@ grow_subordinate_ids() {
         echo "$name already has $held_uids subordinate user IDs and $held_gids group IDs."
         return
     fi
+    [ "$3" != --check ] || die 'insufficient subordinate IDs'
     [ "$((start + TARGET_IDS))" -le "$LAST_SUBORDINATE_ID" ] || die "no room left for more subordinate IDs"
     usermod "${ranges[@]}" "$name" || die "cannot add subordinate IDs for $name"
     echo "$name now has $TARGET_IDS subordinate user and group IDs. Running containers see them after: podman system migrate"
@@ -80,13 +81,17 @@ grow_subordinate_ids() {
 create_state_directory() {
     local uid=$1 gid=$2 directory=$USERS_DIR/$1
     mountpoint --quiet /srv || die "/srv is not mounted: the encrypted data volume is not available"
+    [ "$(findmnt -rn -M /srv -o SOURCE,FSTYPE)" = '/dev/mapper/data[/srv] btrfs' ] || die '/srv is not the expected data subvolume'
     { [ -d "$USERS_DIR" ] && [ ! -L "$USERS_DIR" ]; } || die "$USERS_DIR is not a directory"
     [ "$(stat --format=%u "$USERS_DIR")" -eq 0 ] || die "$USERS_DIR is not owned by root"
+    [ "$(stat --format=%a "$USERS_DIR")" = 755 ] || die "$USERS_DIR must have mode 0755"
     if [ -e "$directory" ] || [ -L "$directory" ]; then
         { [ -d "$directory" ] && [ ! -L "$directory" ]; } || die "$directory exists and is not a directory"
         [ "$(stat --format=%u "$directory")" -eq "$uid" ] || die "$directory belongs to another account; it is left alone"
+        [ "$(stat --format=%g:%a "$directory")" = "$gid:700" ] || die "$directory has unexpected group or permissions"
         return
     fi
+    [ "$3" != --check ] || die 'missing container state directory'
     install --directory --mode=0700 --owner="$uid" --group="$gid" "$directory"
     ! command -v restorecon > /dev/null || restorecon "$directory"
     echo "Container state of this account goes to $directory."
@@ -94,8 +99,8 @@ create_state_directory() {
 
 main() {
     local name=${1:-} option=${2:-} entry uid gid
-    { [ "$#" -ge 1 ] && [ "$#" -le 2 ]; } || die "usage: container-user-setup <name> [--linger]"
-    [ -z "$option" ] || [ "$option" = --linger ] || die "unknown option '$option'"
+    { [ "$#" -ge 1 ] && [ "$#" -le 2 ]; } || die "usage: container-user-setup <name> [--linger|--check]"
+    case $option in ''|--linger|--check) ;; *) die "unknown option '$option'" ;; esac
     [[ $name =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "'$name' is not a valid user name"
     entry=$(getent passwd "$name") || die "no account named $name"
     IFS=: read -r _ _ uid gid _ <<< "$entry"
@@ -103,8 +108,8 @@ main() {
 
     exec 9> "$LOCK_FILE"
     flock 9
-    grow_subordinate_ids "$name" "$uid"
-    create_state_directory "$uid" "$gid"
+    grow_subordinate_ids "$name" "$uid" "$option"
+    create_state_directory "$uid" "$gid" "$option"
     if [ "$option" = --linger ]; then
         loginctl enable-linger "$name"
         echo "Services of $name start at boot, without a login."

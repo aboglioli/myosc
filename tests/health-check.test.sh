@@ -25,6 +25,7 @@ while read -r mounted fstype source options; do
     case $column in
         FSTYPE) echo "$fstype" ;;
         SOURCE) echo "$source" ;;
+        FSROOT) root=${source#*\[}; echo "${root%\]}" ;;
         OPTIONS) echo "$options" ;;
     esac
     exit 0
@@ -55,7 +56,7 @@ mounts() {
 /home btrfs /dev/mapper/data[/home] rw,noatime
 /srv btrfs /dev/mapper/data[/srv] rw,noatime
 /.etc btrfs /dev/mapper/data[/etc] rw,noatime
-/etc overlay overlay rw,relatime
+/etc overlay overlay rw,relatime,lowerdir=/sysroot/usr/share/factory/etc,upperdir=/sysroot/.etc/etc,workdir=/sysroot/.etc/.work
 MOUNTS
 }
 
@@ -90,6 +91,12 @@ assert_unhealthy "state that is not on the data volume"
 mounts
 sed -i 's|^/etc overlay overlay|/etc btrfs /dev/mapper/data[/etc]|' "$WORK/mounts"
 assert_unhealthy "an /etc that is not the overlay"
+mounts
+sed -i 's|data\[/home\]|data[/srv]|' "$WORK/mounts"
+assert_unhealthy 'right device but wrong subvolume'
+mounts
+sed -i 's|upperdir=/sysroot/.etc/etc|upperdir=/tmp/other|' "$WORK/mounts"
+assert_unhealthy 'wrong upper layer'
 mounts
 STUB_VERITY="" assert_unhealthy "no verity device"
 STUB_VERITY=corrupted assert_unhealthy "a corrupted verity device"

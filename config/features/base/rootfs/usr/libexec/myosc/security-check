@@ -52,14 +52,11 @@ check_lockdown() {
 }
 
 check_bootstrap_key() {
-    local device state
-    device=$("$LIBEXEC/data-device" 2> /dev/null) || { bad "cannot find the data volume's device"; return; }
-    if ! state=$("$LIBEXEC/bootstrap-key-state" "$device" 2>&1); then
-        bad "cannot test the bootstrap key on $device: $state"
-    elif [ "$state" = retired ]; then
-        ok "the bootstrap key no longer unlocks the data volume"
+    local state
+    if state=$("$LIBEXEC/data-seal" --check 2>&1); then
+        ok "$state"
     else
-        bad "the bootstrap key still unlocks $device: run 'myosc data-seal'"
+        bad "data seal: $state"
     fi
 }
 

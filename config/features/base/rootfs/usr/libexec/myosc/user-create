@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Creates an account, or finishes one whose creation was interrupted before it had a password.
+# Creates a new account. A locked account is never evidence of interrupted creation.
 #
 # Usage: user-create <name> [admin|user]
 #   admin (default)  an administrator: sudo through the wheel group, plus the groups that give direct access
@@ -11,7 +11,7 @@ set -euo pipefail
 shopt -s inherit_errexit
 
 readonly ADMIN_GROUPS=(video render input kvm libvirt)
-readonly FIRST_REGULAR_UID=1000
+readonly USERS_DIR=${USERS_DIR:-/srv/users}
 LIBEXEC=$(dirname "$0")
 readonly LIBEXEC
 
@@ -28,12 +28,6 @@ admin_groups() {
     echo "$groups"
 }
 
-has_password() {
-    local status
-    status=$(passwd --status "$1") || die "cannot read the state of the account $1"
-    [ "$(cut -d' ' -f2 <<< "$status")" = P ]
-}
-
 main() {
     local name=${1:-} role=${2:-admin}
     { [ "$#" -ge 1 ] && [ "$#" -le 2 ]; } || die "usage: user-create <name> [admin|user]"
@@ -41,15 +35,21 @@ main() {
     case $role in admin | user) ;; *) die "'$role' is not a role: admin or user" ;; esac
 
     if getent passwd "$name" > /dev/null; then
-        [ "$(id -u "$name")" -ge "$FIRST_REGULAR_UID" ] || die "$name is an account of the system, not a person's: choose another name"
-        ! has_password "$name" || die "$name already exists"
-        echo "$name exists without a password, from an interrupted run: setting one now."
-    elif [ "$role" = admin ]; then
+        die "$name already exists; refusing to change its password or role"
+    else
+        [ "$?" -eq 2 ] || die "cannot query account records"
+    fi
+    if [ "$role" = admin ]; then
         useradd --create-home --groups "$(admin_groups)" "$name"
     else
         useradd --create-home "$name"
     fi
-    passwd "$name" || die "$name has no password yet and cannot log in: run 'myosc user-create $name $role' again"
+    local uid
+    uid=$(id -u "$name")
+    if [ -e "$USERS_DIR/$uid" ] || [ -L "$USERS_DIR/$uid" ]; then
+        die "$name is still locked: review retained container state for UID $uid before granting access"
+    fi
+    passwd "$name" || die "$name remains locked; verify its identity and groups before running 'passwd $name'"
 
     [ ! -x "$LIBEXEC/container-user-setup" ] || "$LIBEXEC/container-user-setup" "$name"
     echo "$name can log in on the console. Add SSH keys to ~$name/.ssh/authorized_keys: SSH takes no passwords."

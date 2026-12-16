@@ -42,12 +42,22 @@ check_root() {
 
 # The state must come from the unlocked data volume, and /etc must be the overlay over it.
 check_state() {
-    local target source
+    local target source expected options layer
     for target in /var /home /srv /.etc; do
         source=$(mount_field "$target" SOURCE) || { fail "$target is not mounted"; continue; }
         [ "${source%%\[*}" = /dev/mapper/data ] || fail "$target is on $source, not on the data volume"
+        expected=${target/\/.etc//etc}
+        [ "$(mount_field "$target" FSTYPE)" = btrfs ] || fail "$target is not Btrfs"
+        [ "$(mount_field "$target" FSROOT)" = "$expected" ] || fail "wrong subvolume at $target"
     done
     [ "$(mount_field /etc FSTYPE)" = overlay ] || fail "/etc is not the overlay of the image and this host"
+    options=$(mount_field /etc OPTIONS)
+    for layer in lowerdir=/usr/share/factory/etc upperdir=/.etc/etc workdir=/.etc/.work; do
+        # Overlayfs may retain the pre-pivot path names from the initrd.
+        if [[ ,$options, != *,"$layer",* && ,$options, != *,"${layer/=/=\/sysroot}",* ]]; then
+            fail "/etc missing expected $layer"
+        fi
+    done
 }
 
 check_boot_partition() {

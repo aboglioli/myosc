@@ -37,6 +37,10 @@ cat > "$WORK/bin/mountpoint" << 'STUB'
 #!/usr/bin/env bash
 [ -z "${STUB_NO_SRV:-}" ]
 STUB
+cat > "$WORK/bin/findmnt" << 'STUB'
+#!/usr/bin/env bash
+echo '/dev/mapper/data[/srv] btrfs'
+STUB
 cat > "$WORK/bin/install" << 'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB_LOG"
@@ -44,6 +48,10 @@ mkdir --mode=0700 "${*: -1}"
 STUB
 cat > "$WORK/bin/stat" << 'STUB'
 #!/usr/bin/env bash
+case $1 in
+    --format=%a) echo 755; exit ;;
+    --format=%g:%a) echo "${STUB_GROUP_MODE:-1000:700}"; exit ;;
+esac
 case ${*: -1} in
     "$USERS_DIR") echo "${STUB_PARENT_OWNER:-0}" ;;
     *) cat "${*: -1}.owner" 2> /dev/null || echo 1000 ;;
@@ -108,6 +116,11 @@ refused "is not owned by root" STUB_PARENT_OWNER=1000 "$SETUP" alice
 echo 1001 > "$WORK/users/1000.owner"
 refused "belongs to another account" "$SETUP" alice
 rm "$WORK/users/1000.owner"
+"$SETUP" alice --check > /dev/null
+refused 'unexpected group' STUB_GROUP_MODE=1000:755 "$SETUP" alice --check
+echo 'someone:524289:30' >> "$WORK/subuid"
+refused 'overlapping' "$SETUP" alice --check
+sed -i '$d' "$WORK/subuid"
 echo "bad line" >> "$WORK/subuid"
-refused "is not owner:start:count" "$SETUP" alice
+refused "expected owner:start:count" "$SETUP" alice
 echo "container-user-setup: ok"

@@ -12,6 +12,11 @@ user-forget $name: _root
     /usr/libexec/myosc/user-guard can-forget "$name"
     read -r -p "Delete $name and their home directory? Type the name to confirm: " answer
     [ "$answer" = "$name" ] || { echo "not confirmed" >&2; exit 1; }
+    state=/srv/users/$(id -u "$name")
+    if [ -e "$state" ] || [ -L "$state" ]; then
+        mountpoint -q /srv || { echo 'Refusing deletion: /srv is not mounted' >&2; exit 1; }
+        rmdir -- "$state" || { echo "Archive and remove $state before releasing its ID mappings" >&2; exit 1; }
+    fi
     userdel --remove "$name"
 
 [group('users')]
