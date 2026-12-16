@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Boots the newest image from out/ in qemu with UEFI firmware and a serial console.
+# Boots a selected local build in qemu with UEFI firmware and a serial console.
 # The root password is set through a systemd credential, so first boot does not prompt for it.
 #
 # Usage: vm.sh [fresh]
@@ -16,7 +16,7 @@
 #                         scripts/vm-console.py; default: the console is this terminal
 #   MYOSC_SSH_PORT        port on this machine's loopback that reaches the VM's SSH, default: 2222
 #   MYOSC_VM_NAME         name of the VM, default: vm; each name has its own disk, firmware variables and TPM
-#   MYOSC_VM_IMAGE        image to start a fresh VM from, default: the newest in out/
+#   MYOSC_VM_IMAGE        image to start a fresh VM from, default: VARIANT and MYOSC_VERSION
 #
 # Build the image with EXTRA_CMDLINE="console=ttyS0" to see the boot on the serial console.
 
@@ -35,14 +35,13 @@ readonly FIRMWARE_VARIABLES=$OUTPUT_DIR/$VM_NAME-firmware-variables.qcow2
 readonly TPM_DIR=$OUTPUT_DIR/$VM_NAME-tpm
 readonly FIRMWARE_DIR=/usr/share/edk2/ovmf
 
-newest_image() {
-    find "$OUTPUT_DIR" -name "${IMAGE_NAME}-*_*.raw" -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2
-}
-
 prepare_disk() {
     local mode=${1:-}
     if [ ! -f "$DISK" ] || [ "$mode" = fresh ]; then
-        cp --sparse=always "${MYOSC_VM_IMAGE:-$(newest_image)}" "$DISK"
+        local image=${MYOSC_VM_IMAGE:-}
+        [ -n "$image" ] || image=$(local_build_image "$OUTPUT_DIR/builds")
+        mkdir -p "$OUTPUT_DIR"
+        cp --sparse=always "$image" "$DISK"
         truncate --size="${MYOSC_DISK_SIZE:-32G}" "$DISK"
         rm -rf "$FIRMWARE_VARIABLES" "$TPM_DIR"
     fi

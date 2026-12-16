@@ -33,7 +33,7 @@ normalized_fingerprint() {
 }
 
 validate_keys() {
-    local keys=$1 certificate_key private_key fingerprint
+    local keys=$1 certificate_key private_key fingerprint pcr_fingerprint
     certificate_key=$(openssl x509 -in "$keys/boot.crt" -noout -pubkey 2> /dev/null) || die "boot.crt is not a certificate" || return 1
     private_key=$(openssl pkey -in "$keys/boot.key" -pubout 2> /dev/null) || die "boot.key is not a private key" || return 1
     [ -n "$certificate_key" ] || die "boot.crt carries no public key" || return 1
@@ -46,7 +46,15 @@ validate_keys() {
     if [ -n "${BOOT_FINGERPRINT:-}" ] && [ "$fingerprint" != "$(normalized_fingerprint "$BOOT_FINGERPRINT")" ]; then
         die "boot.crt is not the expected certificate: its fingerprint is $fingerprint" || return 1
     fi
+    pcr_fingerprint=$(openssl pkey -in "$keys/pcr.key" -pubout -outform DER | sha256sum | cut -d' ' -f1) || return 1
+    if [ -n "${PCR_FINGERPRINT:-}" ] && [ "$pcr_fingerprint" != "$(normalized_fingerprint "$PCR_FINGERPRINT")" ]; then
+        die 'unexpected TPM policy public key' || return 1
+    fi
+    if [ -n "${MYOSC_REQUIRE_KEYS:-}" ] && { [ -z "${BOOT_FINGERPRINT:-}" ] || [ -z "${PCR_FINGERPRINT:-}" ]; }; then
+        die 'release builds require both boot and TPM policy fingerprints' || return 1
+    fi
     echo "boot certificate: $fingerprint"
+    echo "TPM policy public key: $pcr_fingerprint"
 }
 
 restore_all() {

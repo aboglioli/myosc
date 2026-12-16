@@ -62,10 +62,9 @@ case $command in
         ;;
     download) cp "$release/assets/$2" "$4/" ;;
     edit)
-        case $1 in
-            --draft=false) sed -i 's/^draft=true$/draft=false/' "$release/meta" ;;
-            --latest) echo "$tag" > "$GH_STATE/latest" ;;
-        esac
+        [ "$1" = --draft=false ]
+        sed -i 's/^draft=true$/draft=false/' "$release/meta"
+        if [ "$2" = --latest=true ]; then echo "$tag" > "$GH_STATE/latest"; fi
         echo "edit $tag $*" >> "$GH_STATE/log"
         ;;
     *) exit 2 ;;
@@ -144,7 +143,9 @@ assert_no_log "edit $TAG"
 
 mkdir -p "$GH_STATE/2026.12.20.01/assets" && printf 'draft=false\nprerelease=false\n' > "$GH_STATE/2026.12.20.01/meta"
 mkdir -p "$GH_STATE/2026.12.21.01-rc.1/assets" && printf 'draft=false\nprerelease=true\n' > "$GH_STATE/2026.12.21.01-rc.1/meta"
+echo 2026.12.20.01 > "$GH_STATE/latest"
 scripts/publish-release.sh "$TAG" "$WORK/publish" workstation legacy-nvidia
+assert_log "edit $TAG --draft=false --latest=false"
 [ "$(cat "$GH_STATE/latest")" = 2026.12.20.01 ] || { echo "FAIL: an older release took over 'latest'" >&2; exit 1; }
 grep --quiet --line-regexp draft=false "$GH_STATE/$TAG/meta" || { echo "FAIL: the release was not published" >&2; exit 1; }
 [ -z "$(find "$GH_STATE/$TAG/assets" -name 'SHA256SUMS.*' ! -name SHA256SUMS.gpg)" ] || { echo "FAIL: variant manifests were published" >&2; exit 1; }
@@ -167,4 +168,9 @@ scripts/upload-release.sh "$NEXT" "$WORK/workstation" workstation legacy-nvidia
 scripts/upload-release.sh "$NEXT" "$WORK/legacy-nvidia" legacy-nvidia legacy-nvidia
 assert_refused "disagree about boot.der" scripts/publish-release.sh "$NEXT" "$WORK/publish-next" workstation legacy-nvidia
 grep --quiet --line-regexp draft=true "$GH_STATE/$NEXT/meta" || { echo "FAIL: a release with differing variants was published" >&2; exit 1; }
+stage legacy-nvidia "$NEXT" certificate "$WORK/legacy-nvidia"
+scripts/upload-release.sh "$NEXT" "$WORK/legacy-nvidia" legacy-nvidia legacy-nvidia
+scripts/publish-release.sh "$NEXT" "$WORK/publish-next" workstation legacy-nvidia
+assert_log "edit $NEXT --draft=false --latest=true"
+[ "$(cat "$GH_STATE/latest")" = "$NEXT" ]
 echo "publish-release: ok"

@@ -38,8 +38,8 @@ source scripts/lib/version.sh
 source scripts/lib/features.sh
 
 readonly KEYS_DIR=keys
-readonly OUTPUT_DIR=out
 readonly VERSION=${MYOSC_VERSION:-$(date -u +%Y.%m.%d).01}
+readonly OUTPUT_DIR=out/builds/$VARIANT/$VERSION
 readonly SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date -u +%s)}
 if [ "$VARIANT" = custom ]; then
     readonly FEATURES=${FEATURES:-}
@@ -127,7 +127,7 @@ podman_build() {
         --build-arg "FEDORA_RELEASE=$FEDORA_RELEASE" \
         --build-arg "VERSION=$VERSION" \
         --build-arg "VARIANT=$VARIANT" \
-        --build-arg "GIT_REVISION=$(git rev-parse HEAD 2> /dev/null || echo unknown)" \
+        --build-arg "GIT_REVISION=${GITHUB_SHA:-$(git rev-parse HEAD 2> /dev/null || echo unknown)}" \
         --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
         --build-arg "FEATURES=$FEATURES" \
         --build-arg "EXTRA_CMDLINE=$EXTRA_CMDLINE" \
@@ -150,8 +150,14 @@ main() {
             podman_build "$command" --tag "$IMAGE_NAME-$VARIANT-$command"
             ;;
         image)
+            [ ! -e "$OUTPUT_DIR" ] || die "$OUTPUT_DIR exists: choose a new MYOSC_VERSION or move the old build"
             create_keys
-            podman_build artifacts --output "type=local,dest=$OUTPUT_DIR"
+            mkdir -p "out/builds/$VARIANT"
+            temporary=$(mktemp -d "out/builds/$VARIANT/.building.XXXXXX")
+            trap 'rm -rf -- "$temporary"' EXIT
+            podman_build artifacts --output "type=local,dest=$temporary"
+            mv -T "$temporary" "$OUTPUT_DIR"
+            echo "Artifacts: $OUTPUT_DIR"
             ;;
         *) usage ;;
     esac

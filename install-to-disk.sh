@@ -11,7 +11,7 @@
 # Usage: install-to-disk.sh [--unverified] <device> [image]
 #   device       whole disk, for example /dev/sdb; everything on it is erased
 #   image        a .raw, a .raw.zst, or the first part (.raw.zst.part00) of a split image; default: the
-#                newest in out/, which is your own build and is not checked against a manifest. An image
+#                local build selected by VARIANT and MYOSC_VERSION, without manifest verification. An image
 #                given explicitly needs SHA256SUMS and SHA256SUMS.gpg next to it, as a release has them.
 #   --unverified install an image without a signed manifest. Nothing then proves where it comes from.
 
@@ -27,10 +27,7 @@ source "$SCRIPT_DIR/scripts/lib/image-identity.sh"
 unverified=false
 readonly PARTITION_TABLE_BYTES=$((2 * 1024 * 1024))
 IMAGE_FILES=()
-
-newest_image() {
-    find "$SCRIPT_DIR/$OUTPUT_DIR" -name "${IMAGE_NAME}-*_*.raw" -printf '%T@ %p\n' 2> /dev/null | sort -nr | head -1 | cut -d' ' -f2
-}
+SNAPSHOT=
 
 # manifest_digest <SHA256SUMS> <name>: the checksum of the one line that lists exactly this file.
 manifest_digest() {
@@ -200,7 +197,7 @@ verify_written_disk() {
 }
 
 main() {
-    local image size device identity sums=""
+    local image size device identity sums="" file index
     while [ "${1:-}" = --unverified ]; do
         unverified=true
         shift
@@ -215,14 +212,30 @@ main() {
         else
             sums=$(dirname "$image")/SHA256SUMS
             [ -f "$sums" ] || die "No SHA256SUMS next to $image; download it with the image or pass --unverified"
+            # Authenticate private copies. Confirmation may leave a long window before the write.
+            umask 077
+            SNAPSHOT=$(mktemp -d)
+            trap 'rm -rf -- "$SNAPSHOT"' EXIT
+            [ -f "$sums.gpg" ] || die "No SHA256SUMS.gpg next to the manifest"
+            cp -- "$sums" "$sums.gpg" "$SNAPSHOT/"
+            sums=$SNAPSHOT/SHA256SUMS
             verify_manifest_signature "$sums"
         fi
     else
-        image=$(newest_image)
+        image=$(local_build_image "$SCRIPT_DIR/$OUTPUT_DIR/builds")
         [ -n "$image" ] || die "no image in $OUTPUT_DIR, build one first"
+        echo 'Local build selected; no signed release manifest is checked.' >&2
     fi
     select_image_files "$image" "$sums"
-    [ -z "$sums" ] || verify_checksums "$sums"
+    if [ -n "$sums" ]; then
+        for index in "${!IMAGE_FILES[@]}"; do
+            file=${IMAGE_FILES[index]}
+            cp --reflink=auto -- "$file" "$SNAPSHOT/"
+            IMAGE_FILES[index]=$SNAPSHOT/${file##*/}
+        done
+        image=${IMAGE_FILES[0]}
+        verify_checksums "$sums"
+    fi
     require_idle_whole_disk "$device"
     size=$(image_stream "$image" | wc -c)
     [ "$size" -gt 0 ] || die "$image is empty or does not decompress"

@@ -41,6 +41,24 @@ variant_features() {
     sed -n 's/^FEATURES="\(.*\)"$/\1/p' "$file"
 }
 
+# Only consider completed builds of the requested variant. Never guess across versions.
+local_build_image() {
+    local builds=$1 version=${MYOSC_VERSION:-} directory
+    local -a choices=()
+    if [ -n "$version" ]; then
+        [[ $version =~ ^[0-9][0-9a-z.-]*$ ]] || die 'Invalid MYOSC_VERSION' || return 1
+        choices=("$builds/$VARIANT/$version/$(artifact_name "$version" .raw)")
+    else
+        for directory in "$builds/$VARIANT"/*; do
+            [ -d "$directory" ] || continue
+            choices+=("$directory/$(artifact_name "${directory##*/}" .raw)")
+        done
+    fi
+    [ "${#choices[@]}" -eq 1 ] || die "Expected one $VARIANT build in $builds; set VARIANT and MYOSC_VERSION" || return 1
+    [ -f "${choices[0]}" ] || die "Missing image: ${choices[0]}" || return 1
+    echo "${choices[0]}"
+}
+
 boot_loader_file() {
     echo "systemd-boot$(architecture_field efi_suffix).efi"
 }

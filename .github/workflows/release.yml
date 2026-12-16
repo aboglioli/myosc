@@ -55,7 +55,7 @@ jobs:
       - name: Install just
         uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
       - name: Install the tools the tests use
-        run: sudo apt-get install --yes --no-install-recommends cryptsetup-bin fdisk
+        run: sudo apt-get install --yes --no-install-recommends cryptsetup-bin fdisk sbsigntool mtools dosfstools
       - name: Check
         run: just check
       - name: Require a commit of the main branch
@@ -143,7 +143,9 @@ jobs:
           BOOT_CRT: ${{ secrets.MYOSC_BOOT_CRT }}
           PCR_KEY: ${{ secrets.MYOSC_PCR_KEY }}
           DATA_KEY: ${{ secrets.MYOSC_DATA_KEY }}
+          MYOSC_REQUIRE_KEYS: '1'
           BOOT_FINGERPRINT: ${{ vars.MYOSC_BOOT_FINGERPRINT }}
+          PCR_FINGERPRINT: ${{ vars.MYOSC_PCR_FINGERPRINT }}
         run: scripts/restore-keys.sh keys
 
       - name: Make room for the build
@@ -159,13 +161,13 @@ jobs:
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
           if [ "$IS_RELEASE" = true ]; then export MYOSC_REQUIRE_KEYS=1; fi
-          sudo --preserve-env=MYOSC_VERSION,VARIANT,SOURCE_DATE_EPOCH,MYOSC_REQUIRE_KEYS,EROFS_ZSTD_LEVEL,INITRD_ZSTD_LEVEL ./build.sh image
+          sudo --preserve-env=GITHUB_SHA,MYOSC_VERSION,VARIANT,SOURCE_DATE_EPOCH,MYOSC_REQUIRE_KEYS,EROFS_ZSTD_LEVEL,INITRD_ZSTD_LEVEL ./build.sh image
 
       - name: Stage the release files
         run: |
-          sudo apt-get install --yes --no-install-recommends cryptsetup-bin fdisk
+          sudo apt-get install --yes --no-install-recommends cryptsetup-bin fdisk sbsigntool mtools
           sudo chown -R "$(id -u):$(id -g)" out keys
-          scripts/stage-release.sh out release "$MYOSC_VERSION"
+          scripts/stage-release.sh "out/builds/$VARIANT/$MYOSC_VERSION" release "$MYOSC_VERSION"
           ls -lh release
 
       - name: Upload the variant to the draft release

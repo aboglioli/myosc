@@ -49,7 +49,12 @@ assert_refused "not the expected certificate" env BOOT_FINGERPRINT=00:11 BOOT_KE
 
 rm -rf "$WORK/keys"
 fingerprint=$(openssl x509 -in "$WORK/boot.crt" -noout -fingerprint -sha256)
-BOOT_FINGERPRINT=$fingerprint restore_with "$(encoded boot.key)" "$(encoded boot.crt)" "$(encoded pcr.key)" "$(encoded data.key)" > /dev/null
+export BOOT_FINGERPRINT=$fingerprint MYOSC_REQUIRE_KEYS=1
+PCR_FINGERPRINT='' assert_refused 'require both' restore_with "$(encoded boot.key)" "$(encoded boot.crt)" "$(encoded pcr.key)" "$(encoded data.key)"
+PCR_FINGERPRINT=00 assert_refused 'unexpected TPM' restore_with "$(encoded boot.key)" "$(encoded boot.crt)" "$(encoded pcr.key)" "$(encoded data.key)"
+PCR_FINGERPRINT=$(openssl pkey -in "$WORK/pcr.key" -pubout -outform DER | sha256sum | cut -d' ' -f1)
+export PCR_FINGERPRINT
+restore_with "$(encoded boot.key)" "$(encoded boot.crt)" "$(encoded pcr.key)" "$(encoded data.key)" > /dev/null
 for file in boot.key boot.crt pcr.key data.key; do
     cmp --silent "$WORK/$file" "$WORK/keys/$file" || { echo "FAIL: $file was not restored" >&2; exit 1; }
     [ "$(stat -c %a "$WORK/keys/$file")" = 600 ] || { echo "FAIL: $file is not private" >&2; exit 1; }

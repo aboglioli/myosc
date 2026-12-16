@@ -75,6 +75,23 @@ mv "$WORK/held-back" "$WORK/images/split.raw.zst.part03"
 rm "$WORK/images/split.raw.zst.part01"
 assert_refused "split.raw.zst.part01 is missing" "$INSTALLER" --unverified /dev/null "$WORK/images/split.raw.zst.part00"
 
+# A replacement at confirmation must never become the write source. Stub every disk operation.
+(cd "$WORK/images" && sha256sum demo.raw.zst > SHA256SUMS)
+sign_manifest
+cp "$WORK/images/demo.raw.zst" "$WORK/original.zst"
+head -n -1 "$INSTALLER" > "$WORK/repo/simulate"
+cat >> "$WORK/repo/simulate" <<'SIM'
+require_idle_whole_disk() { :; }
+require_capacity() { :; }
+device_identity() { echo fixture; }
+confirm_erase() { echo replaced > "$ORIGINAL"; }
+write_image() { image_stream "$1"; }
+verify_written_disk() { :; }
+main "$@" > "$RESULT"
+SIM
+# Capture only the bytes written, not the installer's status line.
+ORIGINAL=$WORK/images/demo.raw.zst RESULT=$WORK/result bash "$WORK/repo/simulate" fixture "$WORK/images/demo.raw.zst"
+zstd -dc "$WORK/original.zst" | cmp --bytes=100000 - "$WORK/result"
 rm "$WORK/repo/config/trust/manifest-keyring.pgp"
 assert_refused "no manifest can be trusted" "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst"
 assert_refused "usage:" "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst" extra

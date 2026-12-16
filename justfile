@@ -19,11 +19,11 @@ stage name:
 keys:
     ./build.sh keys
 
-# Boot the newest image in qemu; "fresh" starts from a new copy of the disk.
+# Boot the selected image in qemu; "fresh" starts from a new copy of the disk.
 vm *args:
     ./vm.sh "$@"
 
-# Write an image to a USB stick or disk (erases it); default image: the newest build.
+# Write an image to a USB stick or disk (erases it); default image: the selected local build.
 install device *image:
     ./install-to-disk.sh "$@"
 
@@ -33,7 +33,11 @@ plan size:
 
 # Turn the build output into the files an update downloads.
 release version:
-    scripts/stage-release.sh out out/release "$1"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source config/image.conf
+    variant=${VARIANT:-$DEFAULT_VARIANT}
+    scripts/stage-release.sh "out/builds/$variant/$1" "out/releases/$variant/$1" "$1"
 
 # Lint the scripts, validate the features and run the tests; needs no build.
 check: lint features test
@@ -50,7 +54,7 @@ test:
     set -euo pipefail
     for test in tests/*.test.sh; do "$test"; done
 
-# Boot the newest image in a throwaway VM and check first boot, sealing and a second boot; takes minutes.
+# Boot the selected image in a throwaway VM and check first boot, sealing and a second boot; takes minutes.
 check-boot:
     scripts/check-boot.sh
 

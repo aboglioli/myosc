@@ -18,29 +18,30 @@ source scripts/lib/partition-uuid.sh
 openssl req -newkey rsa:2048 -keyout "$WORK/boot.key" -out "$WORK/boot.crt" -x509 -days 2 -nodes -subj "/CN=test" 2> /dev/null
 openssl req -newkey rsa:2048 -keyout "$WORK/other.key" -out "$WORK/other.crt" -x509 -days 2 -nodes -subj "/CN=other" 2> /dev/null
 
-# sign_image <pe> <key> <certificate>: appends a certificate table holding a PKCS#7 signature, as sbsign does.
-sign_image() {
-    openssl smime -sign -binary -noattr -inkey "$2" -signer "$3" -outform der -in "$1" -out "$WORK/image.p7s"
-    python3 -I - "$1" "$WORK/image.p7s" << 'PYTHON'
-import struct, sys
-image = bytearray(open(sys.argv[1], "rb").read())
-signature = open(sys.argv[2], "rb").read()
-image += b"\0" * (-len(image) % 8)
-pe = struct.unpack_from("<I", image, 0x3C)[0]
-struct.pack_into("<II", image, pe + 24 + 112 + 8 * 4, len(image), 8 + len(signature))
-image += struct.pack("<IHH", 8 + len(signature), 0x0200, 0x0002) + signature
-open(sys.argv[1], "wb").write(image)
-PYTHON
+GITHUB_SHA=$(printf '1%.0s' {1..64})
+export GITHUB_SHA
+
+unsigned_uki() {
+    as -o "$WORK/stub.o" <<ASM
+.text
+.globl start
+start: ret
+.section .uname,"a"
+.ascii "test-kernel"
+.section .cmdline,"a"
+.incbin "$WORK/cmdline"
+.section .osrel,"a"
+.incbin "$WORK/osrel"
+ASM
+    ld -mi386pep -s --subsystem 10 -e start -o "$WORK/pe" "$WORK/stub.o"
 }
 
 make_uki() {
     local hash=$1 version=$2 key=$3
     printf 'quiet roothash=%s' "$hash" > "$WORK/cmdline"
     printf 'IMAGE_ID=myosc\nIMAGE_VERSION=%s\nVARIANT_ID=workstation\n' "$version" > "$WORK/osrel"
-    cp /bin/true "$WORK/elf"
-    objcopy -O pei-x86-64 "$WORK/elf" "$WORK/pe"
-    objcopy --add-section ".cmdline=$WORK/cmdline" --add-section ".osrel=$WORK/osrel" "$WORK/pe" "$ARTIFACTS/$NAME.efi"
-    sign_image "$ARTIFACTS/$NAME.efi" "$WORK/$key.key" "$WORK/$key.crt"
+    unsigned_uki
+    sbsign --key "$WORK/$key.key" --cert "$WORK/$key.crt" --output "$ARTIFACTS/$NAME.efi" "$WORK/pe" 2>/dev/null
 }
 
 sign_root_hash() {
@@ -54,9 +55,15 @@ sign_root_hash() {
 
 make_disk() {
     local hash=$1
-    truncate --size=8M "$ARTIFACTS/$NAME.raw"
-    printf 'label: gpt\nstart=2048, size=4096, uuid=%s\nstart=8192, size=4096, uuid=%s\n' \
-        "$(root_partition_uuid "$hash")" "$(verity_partition_uuid "$hash")" | sfdisk --quiet "$ARTIFACTS/$NAME.raw" > /dev/null 2>&1
+    truncate --size=16M "$ARTIFACTS/$NAME.raw"
+    printf 'label: gpt\nstart=2048, size=4096, uuid=%s\nstart=8192, size=4096, uuid=%s\nstart=14336, size=32, name=root-%s-verity-sig\nstart=16384, size=12288, type=uefi\n'  \
+        "$(root_partition_uuid "$hash")" "$(verity_partition_uuid "$hash")" "$VERSION" | sfdisk --quiet "$ARTIFACTS/$NAME.raw" > /dev/null 2>&1
+    dd if="$ARTIFACTS/root.verity-sig" of="$ARTIFACTS/$NAME.raw" bs=512 seek=14336 conv=notrunc status=none
+    mkfs.fat -C "$WORK/esp" 6144 >/dev/null
+    mmd -i "$WORK/esp" ::/EFI ::/EFI/Linux
+    mcopy -i "$WORK/esp" "$ARTIFACTS/$NAME.efi" ::/EFI/Linux/
+    dd if="$WORK/esp" of="$ARTIFACTS/$NAME.raw" bs=512 seek=16384 conv=notrunc status=none
+    rm "$WORK/esp"
     dd if="$ARTIFACTS/root.erofs" of="$ARTIFACTS/$NAME.raw" bs=512 seek=2048 conv=notrunc status=none
     dd if="$ARTIFACTS/root.verity" of="$ARTIFACTS/$NAME.raw" bs=512 seek=8192 conv=notrunc status=none
 }
@@ -69,7 +76,9 @@ make_artifacts() {
     veritysetup format "$ARTIFACTS/root.erofs" "$ARTIFACTS/root.verity" | awk '/^Root hash:/ { print $3 }' > "$ARTIFACTS/root.hash"
     ROOT_HASH=$(cat "$ARTIFACTS/root.hash")
     openssl x509 -in "$WORK/boot.crt" -outform der -out "$ARTIFACTS/boot.der"
-    echo "{}" > "$ARTIFACTS/build-manifest.json"
+    jq -n --arg cert "$(sha256sum < "$ARTIFACTS/boot.der" | cut -d' ' -f1)" --arg hash "$ROOT_HASH" --arg version "$VERSION" \
+        '{image:"myosc", architecture:"x86-64", variant:"workstation", kernel:"test-kernel", version:$version,
+          root_hash:$hash, git_revision:env.GITHUB_SHA, boot_certificate_sha256:$cert}' > "$ARTIFACTS/build-manifest.json"
     make_uki "$ROOT_HASH" "$VERSION" boot
     sign_root_hash "$ROOT_HASH" boot
     make_disk "$ROOT_HASH"
@@ -100,17 +109,27 @@ OTHER_HASH=$(printf '0%.0s' {1..64})
 make_uki "$OTHER_HASH" "$VERSION" boot
 assert_refused "does not pin root hash" stage "$WORK/other-hash"
 printf 'quiet roothash=%s roothash=%s' "$ROOT_HASH" "$OTHER_HASH" > "$WORK/cmdline"
-objcopy --add-section ".cmdline=$WORK/cmdline" --add-section ".osrel=$WORK/osrel" "$WORK/pe" "$ARTIFACTS/$NAME.efi"
+unsigned_uki
+cp "$WORK/pe" "$ARTIFACTS/$NAME.efi"
 assert_refused "does not pin root hash" stage "$WORK/two-hashes"
 make_uki "$ROOT_HASH" 2026.12.12.01 boot
 assert_refused "IMAGE_VERSION=$VERSION" stage "$WORK/other-version"
 make_uki "$ROOT_HASH" "$VERSION" other
 assert_refused "is not signed with boot.der" stage "$WORK/other-signer"
-objcopy --add-section ".cmdline=$WORK/cmdline" --add-section ".osrel=$WORK/osrel" "$WORK/pe" "$ARTIFACTS/$NAME.efi"
-printf 'quiet roothash=%s' "$ROOT_HASH" > "$WORK/cmdline"
-objcopy --add-section ".cmdline=$WORK/cmdline" --add-section ".osrel=$WORK/osrel" "$WORK/pe" "$ARTIFACTS/$NAME.efi"
+cp "$WORK/pe" "$ARTIFACTS/$NAME.efi"
 assert_refused "is not signed" stage "$WORK/unsigned"
 
+make_artifacts
+LC_ALL=C sed -i 's/test-kernel/next-kernel/g' "$ARTIFACTS/$NAME.efi"
+assert_refused 'has been modified' stage "$WORK/tampered"
+make_artifacts
+printf x | dd of="$ARTIFACTS/$NAME.raw" bs=512 seek=14336 conv=notrunc status=none
+assert_refused 'does not hold root.verity-sig' stage "$WORK/stale-signature"
+make_artifacts
+mcopy -o -i "$ARTIFACTS/$NAME.raw@@8388608" "$WORK/pe" "::/EFI/Linux/$NAME.efi"
+assert_refused 'ESP does not contain' stage "$WORK/stale-esp"
+echo '{}' > "$ARTIFACTS/build-manifest.json"
+assert_refused 'does not match the build' stage "$WORK/stale-manifest"
 make_artifacts
 sign_root_hash "$ROOT_HASH" other
 assert_refused "names another certificate" stage "$WORK/other-root-signer"

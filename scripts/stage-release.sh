@@ -5,8 +5,7 @@
 # exceeds the size GitHub accepts for one release file), and the SHA256SUMS manifest of all of them.
 #
 # The release directory must not exist or must be empty, so files of another build can never be mixed in.
-# The artifacts are checked against each other first, because out/ keeps the unversioned root files of the
-# last build next to every versioned image: the UKI must be this version and variant, be signed with the
+# Never trust a directory name to establish provenance. The UKI must be this version and variant, be signed with the
 # shipped certificate and pin the sealed root hash; the hash must be signed by that certificate and match
 # the root and its hash tree; and the disk image must hold that same root. The files are verified again
 # after they are written.
@@ -83,13 +82,20 @@ certificate_fingerprint() {
 }
 
 require_uki_signed_by() {
-    local uki=$1 expected=$2 workdir=$3 signers
-    python3 -I "$SCRIPT_DIR/uki-section.py" "$uki" --signature > "$workdir/uki.p7s" || die "Cannot read the signature of $uki" || return 1
-    [ -s "$workdir/uki.p7s" ] || die "$uki is not signed" || return 1
-    openssl pkcs7 -inform der -in "$workdir/uki.p7s" -print_certs -out "$workdir/uki-signers.pem" 2> /dev/null \
-        || die "The signature of $uki cannot be parsed" || return 1
-    signers=$(certificate_fingerprint -in "$workdir/uki-signers.pem") || die "The signature of $uki names no certificate" || return 1
-    [ "$signers" = "$expected" ] || die "$uki is not signed with boot.der" || return 1
+    sbverify --cert "$2" "$1" > /dev/null || die "$1 is not signed with boot.der or has been modified"
+}
+
+require_manifest() {
+    local manifest=$1 kernel
+    kernel=$(python3 -I "$SCRIPT_DIR/uki-section.py" "$2" .uname)
+    jq -es --arg image "$IMAGE_NAME" --arg variant "$VARIANT" --arg arch "$IMAGE_ARCH" \
+        --arg version "$3" --arg hash "$4" --arg cert "$5" --arg kernel "$kernel" --arg revision "${GITHUB_SHA:-}" '
+        length == 1 and (.[0] | .image == $image and .variant == $variant and .architecture == $arch
+        and .version == $version and .root_hash == $hash and .kernel == $kernel and $kernel != ""
+        and (.boot_certificate_sha256 | gsub(":"; "") | ascii_downcase) == $cert
+        and (.git_revision | test("^([a-f0-9]{64}|unknown)$"))
+        and ($revision == "" or .git_revision == $revision))' "$manifest" > /dev/null \
+        || die "$manifest does not match the build"
 }
 
 # The signature partition is a JSON document padded with zeros: it must name this root hash and this
@@ -115,18 +121,19 @@ require_verity_tree() {
         || die "root.erofs and root.verity do not match root hash $root_hash" || return 1
 }
 
-# partition_start_bytes <image> <partition-uuid>
+# Work in bytes even on disks with non-512-byte sectors. Refuse ambiguous partitions.
 partition_start_bytes() {
-    local image=$1 uuid=$2 table
-    table=$(sfdisk --list --output UUID,Start "$image") || return 1
-    awk -v uuid="${uuid^^}" 'toupper($1) == uuid { print $2 * 512; found = 1 } END { exit !found }' <<< "$table"
+    jq -er --arg field "$1" --arg value "$2" --argjson bytes "$3" '
+        .partitiontable | .sectorsize as $sector |
+        [.partitions[] | select(((.[$field] // "") | ascii_downcase) == $value)] |
+        select(length == 1 and .[0].size * $sector >= $bytes) | .[0].start * $sector' "$workdir/gpt.json"
 }
 
 # The disk image must hold the same root and hash tree, in partitions named after the root hash, or a host
 # installed from it would run another system than the one its updates continue.
 require_disk_holds() {
     local image=$1 uuid=$2 content=$3 start
-    start=$(partition_start_bytes "$image" "$uuid") || die "$image has no partition $uuid: it is the disk of another build" || return 1
+    start=$(partition_start_bytes "${4:-uuid}" "$uuid" "$(stat -c %s "$content")") || die "$image has no matching partition $uuid: it is the disk of another build" || return 1
     cmp --silent --bytes="$(stat -c %s "$content")" --ignore-initial="$start:0" "$image" "$content" \
         || die "$image does not hold $(basename "$content")" || return 1
 }
@@ -189,11 +196,18 @@ main() {
     fingerprint=$(certificate_fingerprint -in "$workdir/boot.crt")
     require_uki_pins_root_hash "$uki" "$root_hash"
     require_uki_identity "$uki" "$version"
-    require_uki_signed_by "$uki" "$fingerprint" "$workdir"
+    require_uki_signed_by "$uki" "$workdir/boot.crt"
+    require_manifest "$artifacts/build-manifest.json" "$uki" "$version" "$root_hash" "$fingerprint"
     require_root_hash_signature "$artifacts/root.verity-sig" "$root_hash" "$workdir/boot.crt" "$fingerprint" "$workdir"
     require_verity_tree "$artifacts" "$root_hash"
+    sfdisk --json "$image" > "$workdir/gpt.json"
     require_disk_holds "$image" "$root_uuid" "$artifacts/root.erofs"
     require_disk_holds "$image" "$verity_uuid" "$artifacts/root.verity"
+    require_disk_holds "$image" "root-$version-verity-sig" "$artifacts/root.verity-sig" name
+    local esp
+    esp=$(partition_start_bytes type c12a7328-f81f-11d2-ba4b-00a0c93ec93b 1)
+    mcopy -i "$image@@$esp" "::/EFI/Linux/$(basename "$uki")" - | cmp --silent - "$uki" \
+        || die "The disk ESP does not contain the staged UKI"
 
     mkdir -p "$release"
     compress "$artifacts/root.erofs" "$release/$(artifact_name "$version" "_${root_uuid}.root.raw.zst")"

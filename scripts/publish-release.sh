@@ -65,11 +65,16 @@ main() {
     gh release upload "$tag" "$workdir/SHA256SUMS" "$workdir/SHA256SUMS.gpg" --clobber
     (cd "$workdir" && sha256sum SHA256SUMS SHA256SUMS.gpg) > "$workdir/signed"
     require_uploaded "$tag" "$workdir/signed"
+    # Decide under the workflow's promotion lock and publish in a single API change.
+    # Never need to edit a public release to finish a failed promotion.
+    local latest=false
+    newest=$(newest_stable_release)
+    if ! is_prerelease_version "$tag" && [ "$(printf '%s\n%s\n' "$tag" "$newest" | sort -V | tail -n1)" = "$tag" ]; then
+        latest=true
+    fi
     remove_variant_manifests "$tag"
     require_draft "$tag"
-    gh release edit "$tag" --draft=false --latest=false
-    newest=$(newest_stable_release)
-    [ -z "$newest" ] || gh release edit "$newest" --latest
+    gh release edit "$tag" --draft=false "--latest=$latest"
 }
 
 main "$@"
