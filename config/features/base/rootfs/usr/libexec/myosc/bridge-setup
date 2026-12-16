@@ -3,6 +3,14 @@
 # LAN bridge management. Guests attached to the bridge — libvirt and podman —
 # are peers on the physical LAN. Lives in the base image because a
 # containers-only host wants the same link. Idempotent.
+#
+# Creating the bridge moves the host's address from the interface to the bridge, which a remote session
+# does not survive if anything goes wrong. NetworkManager therefore takes a checkpoint first and rolls the
+# whole change back by itself when the bridge is not confirmed within the timeout, even when this command
+# has died with the connection that ran it. The profile the interface used is remembered by its UUID, so
+# deleting the bridge brings back exactly that profile, static address included.
+#
+# Environment: UPLINK_TIMEOUT (seconds to wait for the bridge, default 40), STATE_DIR (default /var/lib/myosc)
 
 set -euo pipefail
 
@@ -15,6 +23,12 @@ validate_name() {
 BRIDGE=br0
 IFACE=""
 VERB=""
+readonly STATE_DIR=${STATE_DIR:-/var/lib/myosc}
+readonly UPLINK_TIMEOUT=${UPLINK_TIMEOUT:-40}
+readonly NM_SERVICE=org.freedesktop.NetworkManager
+readonly NM_PATH=/org/freedesktop/NetworkManager
+# Checkpoint flags: delete the connections and disconnect the devices that did not exist when it was taken.
+readonly CHECKPOINT_FLAGS=6
 
 usage() {
     cat >&2 <<'EOF'
@@ -88,30 +102,57 @@ do_status() {
     fi
 }
 
-# copy_ip_settings <from-connection> <to-connection>: carries the static addressing of the profile the bridge
-# replaces, so a host with a fixed address keeps it, with its gateway, routes and DNS.
+# copy_ip_settings <from-connection> <to-connection>: carries the addressing of the profile the bridge
+# replaces, so a host with a fixed address keeps it, with its gateway, routes and DNS. Everything is read
+# first and applied in one change: a profile set to manual without its addresses would not come up.
 copy_ip_settings() {
     local from=$1 to=$2 field value
+    local -a settings=()
     [ -n "$from" ] || return 0
-    for field in ipv4.method ipv4.addresses ipv4.gateway ipv4.dns ipv4.dns-search ipv4.routes ipv4.route-metric ipv6.method ipv6.addresses ipv6.gateway ipv6.dns; do
-        value=$(nmcli --get-values "$field" connection show "$from" 2> /dev/null | paste -sd, -) || continue
-        if [ -z "$value" ] || [ "$value" = "--" ]; then continue; fi
-        nmcli connection modify "$to" "$field" "$value"
+    for field in ipv4.method ipv4.addresses ipv4.gateway ipv4.dns ipv4.dns-search ipv4.routes ipv4.route-metric \
+        ipv4.ignore-auto-dns ipv6.method ipv6.addresses ipv6.gateway ipv6.dns ipv6.dns-search ipv6.routes \
+        ipv6.route-metric ipv6.ignore-auto-dns; do
+        value=$(nmcli --get-values "$field" connection show "$from") || { echo "ERROR: cannot read $field of $from" >&2; return 1; }
+        value=$(paste -sd, - <<< "$value")
+        if [ -z "$value" ] || [ "$value" = "--" ] || [ "$value" = "-1" ]; then continue; fi
+        settings+=("$field" "$value")
     done
+    [ "${#settings[@]}" -eq 0 ] || nmcli connection modify "$to" "${settings[@]}"
 }
 
-# uplink_works <bridge> <gateway>: the bridge owns the default route and the gateway answers, within the timeout.
+# uplink_works <bridge> <had-default-route>: within the timeout the bridge is connected with an address, and
+# owns the default route when the interface had one. A gateway that ignores pings proves nothing either way,
+# so none is sent.
 uplink_works() {
-    local bridge=$1 gateway=$2 waited=0
-    while [ "$waited" -lt "${UPLINK_TIMEOUT:-40}" ]; do
-        if [ "$(ip -4 route show default dev "$bridge" | wc -l)" -gt 0 ] \
-            && { [ -z "$gateway" ] || ping -c1 -W2 "$gateway" > /dev/null 2>&1; }; then
+    local bridge=$1 had_default_route=$2
+    SECONDS=0
+    while [ "$SECONDS" -lt "$UPLINK_TIMEOUT" ]; do
+        if [ -n "$(ip -brief addr show dev "$bridge" up scope global 2> /dev/null)" ] \
+            && { [ "$had_default_route" = no ] || [ -n "$(ip route show default dev "$bridge" 2> /dev/null)" ]; }; then
             return 0
         fi
         sleep 2
-        waited=$((waited + 2))
     done
     return 1
+}
+
+# checkpoint_create: asks NetworkManager for a checkpoint of every device that rolls back by itself after the
+# timeout; prints its object path, or nothing when NetworkManager refused.
+checkpoint_create() {
+    local answer
+    answer=$(busctl call "$NM_SERVICE" "$NM_PATH" "$NM_SERVICE" CheckpointCreate aouu 0 "$((UPLINK_TIMEOUT + 30))" "$CHECKPOINT_FLAGS" 2> /dev/null) || return 0
+    [[ $answer =~ ^o\ \"([^\"]+)\"$ ]] && echo "${BASH_REMATCH[1]}"
+    return 0
+}
+
+checkpoint_finish() {
+    local method=$1 checkpoint=$2
+    [ -n "$checkpoint" ] || return 0
+    busctl call "$NM_SERVICE" "$NM_PATH" "$NM_SERVICE" "$method" o "$checkpoint" > /dev/null 2>&1 || true
+}
+
+connection_uuid() {
+    nmcli --get-values connection.uuid connection show "$1" 2> /dev/null || true
 }
 
 do_create() {
@@ -138,19 +179,27 @@ do_create() {
     fi
 
     # Inherit the slave's MAC so the host keeps its DHCP reservation.
-    local mac old gateway
+    local mac old old_uuid="" had_default_route=no checkpoint
     mac=$(cat "/sys/class/net/$IFACE/address")
     old=$(active_connection "$IFACE")
-    gateway=$(ip -4 route show default dev "$IFACE" | awk '!f {print $3; f=1}')
+    [ -z "$old" ] || old_uuid=$(connection_uuid "$old")
+    [ -z "$(ip route show default dev "$IFACE" 2> /dev/null)" ] || had_default_route=yes
 
     if [ -n "${SSH_CONNECTION:-}" ]; then
         echo "NOTE: over SSH — $IFACE drops for 5-30 s while $BRIDGE takes over."
     fi
 
+    checkpoint=$(checkpoint_create)
+    [ -n "$checkpoint" ] || echo "WARN: NetworkManager gave no checkpoint; a failure is undone by this command only." >&2
+
     # A failure past here leaves a headless host with no way back in.
     restore() {
+        if [ -n "$checkpoint" ]; then
+            checkpoint_finish CheckpointRollback "$checkpoint"
+            return
+        fi
         nmcli con delete "$BRIDGE" "$BRIDGE-$IFACE" >/dev/null 2>&1 || true
-        if [ -n "$old" ]; then nmcli con up "$old" >/dev/null 2>&1 || true; fi
+        if [ -n "$old_uuid" ]; then nmcli con up uuid "$old_uuid" >/dev/null 2>&1 || true; fi
     }
     trap restore EXIT
 
@@ -161,18 +210,23 @@ do_create() {
         bridge.stp no bridge.mac-address "$mac" \
         connection.autoconnect-slaves yes \
         ipv4.method auto ipv6.method auto
-    nmcli con add type ethernet ifname "$IFACE" master "$BRIDGE" con-name "$BRIDGE-$IFACE"
+    # The interface keeps its old profile for the day the bridge is deleted; the higher priority makes the
+    # slave profile the one that comes up at boot.
+    nmcli con add type ethernet ifname "$IFACE" master "$BRIDGE" con-name "$BRIDGE-$IFACE" connection.autoconnect-priority 10
     copy_ip_settings "$old" "$BRIDGE"
-    if [ -n "$old" ]; then nmcli con down "$old" >/dev/null 2>&1 || true; fi
+    if [ -n "$old_uuid" ]; then nmcli con down uuid "$old_uuid" >/dev/null 2>&1 || true; fi
     nmcli con up "$BRIDGE"
     nmcli con up "$BRIDGE-$IFACE"
 
-    if ! uplink_works "$BRIDGE" "$gateway"; then
-        echo "ERROR: $BRIDGE did not bring the uplink back within ${UPLINK_TIMEOUT:-40}s; restoring ${old:-the previous setup}." >&2
+    if ! uplink_works "$BRIDGE" "$had_default_route"; then
+        echo "ERROR: $BRIDGE did not bring the uplink back within ${UPLINK_TIMEOUT}s; restoring ${old:-the previous setup}." >&2
         exit 1
     fi
 
     trap - EXIT
+    checkpoint_finish CheckpointDestroy "$checkpoint"
+    mkdir -p "$STATE_DIR"
+    echo "$old_uuid" > "$STATE_DIR/bridge-$BRIDGE.uplink"
     ip -br addr show "$BRIDGE"
 }
 
@@ -194,20 +248,22 @@ do_delete() {
 
     echo "Deleting $BRIDGE..."
     nmcli con delete "$BRIDGE" >/dev/null 2>&1 || true
-    nmcli con delete "$BRIDGE-$slave" >/dev/null 2>&1 || true
+    [ -z "$slave" ] || nmcli con delete "$BRIDGE-$slave" >/dev/null 2>&1 || true
 
     if [ -z "$slave" ]; then
         echo "WARN: $BRIDGE had no slave; no iface to restore." >&2
         return 0
     fi
 
-    # Reuse an existing profile if one claims the iface; synthesize one only
-    # when nothing does, which would otherwise strand a headless host.
-    local prev
-    prev=$(nmcli -t -f NAME,DEVICE con show 2>/dev/null \
-           | awk -F: -v d="$slave" '$2 == d && !f {print $1; f=1}') || true
-    if [ -n "$prev" ]; then
-        nmcli con up "$prev"
+    # Bring back the profile the interface had before the bridge, by the UUID recorded then: an inactive
+    # profile names no device, so looking it up by device would miss a static one and replace it with DHCP.
+    local previous=""
+    [ ! -r "$STATE_DIR/bridge-$BRIDGE.uplink" ] || previous=$(cat "$STATE_DIR/bridge-$BRIDGE.uplink")
+    rm -f "$STATE_DIR/bridge-$BRIDGE.uplink"
+    if [ -n "$previous" ] && nmcli con up uuid "$previous"; then
+        :
+    elif [ -n "$(nmcli -t -f GENERAL.CONNECTION device show "$slave" 2> /dev/null | cut -d: -f2)" ]; then
+        echo "$slave came back with an existing profile."
     else
         nmcli con add type ethernet ifname "$slave" con-name "$slave" \
             ipv4.method auto ipv6.method auto
@@ -218,6 +274,6 @@ do_delete() {
 
 case "$VERB" in
     status) do_status ;;
-    create) /usr/libexec/myosc/require-root; do_create ;;
-    delete) /usr/libexec/myosc/require-root; do_delete ;;
+    create) "$(dirname "$0")/require-root"; do_create ;;
+    delete) "$(dirname "$0")/require-root"; do_delete ;;
 esac
