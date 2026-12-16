@@ -37,7 +37,7 @@ check_root() {
     [ "$(mount_field / SOURCE)" = /dev/mapper/root ] || fail "the root is not on the verified device"
     [[ ,$(mount_field / OPTIONS), == *,ro,* ]] || fail "the root is writable"
     status=$(LC_ALL=C veritysetup status root 2> /dev/null) || { fail "the root is not on a dm-verity device"; return; }
-    [[ $status =~ type:\ +VERITY ]] && [[ $status =~ status:\ +verified ]] || fail "the dm-verity device of the root is not verified"
+    { [[ $status =~ type:\ +VERITY ]] && [[ $status =~ status:\ +verified ]]; } || fail "the dm-verity device of the root is not verified"
 }
 
 # The state must come from the unlocked data volume, and /etc must be the overlay over it.

@@ -52,7 +52,7 @@ chmod 700 "$WORK/etc/locked"
 [ ! -e "$WORK/etc/hosts" ] || fail "a failed removal stopped the other resets"
 [ "$(cat "$WORK/reset.queue")" = locked/file ] || fail "a path that could not be removed must stay queued"
 "$APPLIER" > /dev/null
-[ ! -e "$WORK/etc/locked/file" ] && [ ! -e "$WORK/reset.queue" ] || fail "the kept path was not reset at the next attempt"
+{ [ ! -e "$WORK/etc/locked/file" ] && [ ! -e "$WORK/reset.queue" ]; } || fail "the kept path was not reset at the next attempt"
 
 LISTER=$PWD/config/features/base/rootfs/usr/libexec/myosc/etc-list
 rm -rf "${WORK:?}/etc" "${WORK:?}/factory"

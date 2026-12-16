@@ -36,7 +36,7 @@ has_password() {
 
 main() {
     local name=${1:-} role=${2:-admin}
-    [ "$#" -ge 1 ] && [ "$#" -le 2 ] || die "usage: user-create <name> [admin|user]"
+    { [ "$#" -ge 1 ] && [ "$#" -le 2 ]; } || die "usage: user-create <name> [admin|user]"
     "$LIBEXEC/user-guard" name-valid "$name"
     case $role in admin | user) ;; *) die "'$role' is not a role: admin or user" ;; esac
 

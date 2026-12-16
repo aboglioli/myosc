@@ -33,7 +33,7 @@ allocated() {
     [ -r "$file" ] || { echo 0; return; }
     while IFS=: read -r owner start count; do
         [ -n "$owner" ] || continue
-        [[ $start =~ ^[0-9]+$ ]] && [[ $count =~ ^[0-9]+$ ]] || die "$file has a line that is not owner:start:count"
+        { [[ $start =~ ^[0-9]+$ ]] && [[ $count =~ ^[0-9]+$ ]]; } || die "$file has a line that is not owner:start:count"
         if [ "$owner" = "$name" ] || [ "$owner" = "$uid" ]; then total=$((total + count)); fi
     done < "$file"
     echo "$total"
@@ -45,7 +45,7 @@ first_free_id() {
     for file in "$SUBUID_FILE" "$SUBGID_FILE"; do
         [ -r "$file" ] || continue
         while IFS=: read -r _ start count; do
-            [[ $start =~ ^[0-9]+$ ]] && [[ $count =~ ^[0-9]+$ ]] || continue
+            { [[ $start =~ ^[0-9]+$ ]] && [[ $count =~ ^[0-9]+$ ]]; } || continue
             [ "$((start + count))" -le "$next" ] || next=$((start + count))
         done < "$file"
     done
@@ -80,10 +80,10 @@ grow_subordinate_ids() {
 create_state_directory() {
     local uid=$1 gid=$2 directory=$USERS_DIR/$1
     mountpoint --quiet /srv || die "/srv is not mounted: the encrypted data volume is not available"
-    [ -d "$USERS_DIR" ] && [ ! -L "$USERS_DIR" ] || die "$USERS_DIR is not a directory"
+    { [ -d "$USERS_DIR" ] && [ ! -L "$USERS_DIR" ]; } || die "$USERS_DIR is not a directory"
     [ "$(stat --format=%u "$USERS_DIR")" -eq 0 ] || die "$USERS_DIR is not owned by root"
     if [ -e "$directory" ] || [ -L "$directory" ]; then
-        [ -d "$directory" ] && [ ! -L "$directory" ] || die "$directory exists and is not a directory"
+        { [ -d "$directory" ] && [ ! -L "$directory" ]; } || die "$directory exists and is not a directory"
         [ "$(stat --format=%u "$directory")" -eq "$uid" ] || die "$directory belongs to another account; it is left alone"
         return
     fi
@@ -94,12 +94,12 @@ create_state_directory() {
 
 main() {
     local name=${1:-} option=${2:-} entry uid gid
-    [ "$#" -ge 1 ] && [ "$#" -le 2 ] || die "usage: container-user-setup <name> [--linger]"
+    { [ "$#" -ge 1 ] && [ "$#" -le 2 ]; } || die "usage: container-user-setup <name> [--linger]"
     [ -z "$option" ] || [ "$option" = --linger ] || die "unknown option '$option'"
     [[ $name =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "'$name' is not a valid user name"
     entry=$(getent passwd "$name") || die "no account named $name"
     IFS=: read -r _ _ uid gid _ <<< "$entry"
-    [[ $uid =~ ^[0-9]+$ ]] && [ "$uid" -ge 1000 ] || die "$name is not a regular account"
+    { [[ $uid =~ ^[0-9]+$ ]] && [ "$uid" -ge 1000 ]; } || die "$name is not a regular account"
 
     exec 9> "$LOCK_FILE"
     flock 9

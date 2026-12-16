@@ -88,7 +88,7 @@ select_image_files() {
         *) die "Unsupported image '$image': expected .raw, .raw.zst or .raw.zst.part00" ;;
     esac
     for name in "${IMAGE_FILES[@]}"; do
-        [ -f "$name" ] && [ -r "$name" ] || die "$name is missing or cannot be read"
+        { [ -f "$name" ] && [ -r "$name" ]; } || die "$name is missing or cannot be read"
     done
 }
 
@@ -205,7 +205,7 @@ main() {
         unverified=true
         shift
     done
-    [ "$#" -ge 1 ] && [ "$#" -le 2 ] || die "usage: install-to-disk.sh [--unverified] <device> [image]"
+    { [ "$#" -ge 1 ] && [ "$#" -le 2 ]; } || die "usage: install-to-disk.sh [--unverified] <device> [image]"
     device=$1
     if [ -n "${2:-}" ]; then
         image=$(realpath -- "$2")
