@@ -43,8 +43,13 @@ WHEEL=alice SUDO_USER=carol expect_refused can-forget alice
 WHEEL=alice,bob LOCKED_bob=1 SUDO_USER=carol expect_refused can-forget alice
 WHEEL=alice,bob NOLOGIN=bob SUDO_USER=carol expect_refused can-forget alice
 
-expect_ok can-lock-root
-WHEEL=alice LOCKED_alice=1 expect_refused can-lock-root
-WHEEL=alice NOLOGIN=alice expect_refused can-lock-root
-WHEEL='' expect_refused can-lock-root
+SUDO_USER=alice expect_ok can-lock-root
+SUDO_USER='' expect_refused can-lock-root
+SUDO_USER=root expect_refused can-lock-root
+SUDO_USER=carol expect_refused can-lock-root
+WHEEL=alice,bob LOCKED_bob=1 SUDO_USER=bob expect_refused can-lock-root
+WHEEL=alice LOCKED_alice=1 SUDO_USER=alice expect_refused can-lock-root
+WHEEL=alice NOLOGIN=alice SUDO_USER=alice expect_refused can-lock-root
+WHEEL='' SUDO_USER=alice expect_refused can-lock-root
+[ "$(WHEEL=alice,bob LOCKED_bob=1 PATH="$WORK/bin:$PATH" "$GUARD" administrators)" = alice ] || { echo "FAIL: administrators" >&2; exit 1; }
 echo "user-guard: ok"

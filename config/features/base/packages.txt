@@ -48,6 +48,8 @@ openssh-server
 openssh-clients
 sudo
 shadow-utils
+# the dictionary the password quality check reads; without it every new password is reported as bad
+cracklib-dicts
 passwd
 
 # networking: NetworkManager for wired, Wi-Fi and VPN; firewalld on top of nftables

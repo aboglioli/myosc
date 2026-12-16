@@ -3,7 +3,8 @@
 #
 # Usage: user-guard name-valid <name>
 #        user-guard can-forget <name>      refuses the invoking operator and the last administrator who can log in
-#        user-guard can-lock-root          requires a wheel user who can log in, with a password and a real shell
+#        user-guard can-lock-root          requires to be run with sudo by an administrator who can log in
+#        user-guard administrators         prints the administrators who can log in
 #
 # Environment: SUDO_USER (the operator), ROOT (a root to read accounts from, default /)
 
@@ -54,10 +55,16 @@ main() {
             fi
             ;;
         can-lock-root)
-            [ -n "$(administrators_who_can_log_in)" ] \
+            remaining=$(administrators_who_can_log_in)
+            [ -n "$remaining" ] \
                 || die "no wheel user can log in (password, shell and expiry are checked): run 'myosc user-create <name>' first, or root would be the only way in"
+            # Running this through sudo from an administrator's own account is the proof that the account
+            # can log in and use sudo. A root shell proves nothing about any other account.
+            grep --quiet --line-regexp --fixed-strings "${SUDO_USER:-}" <<< "$remaining" \
+                || die "log in as an administrator ($(paste -sd' ' <<< "$remaining")) and run 'sudo myosc root-lock' from there: that proves the account works before root is locked"
             ;;
-        *) die "usage: user-guard name-valid|can-forget|can-lock-root [name]" ;;
+        administrators) administrators_who_can_log_in ;;
+        *) die "usage: user-guard name-valid|can-forget|can-lock-root|administrators [name]" ;;
     esac
 }
 
