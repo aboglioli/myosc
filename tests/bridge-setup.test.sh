@@ -23,8 +23,12 @@ cat > "$work/ip" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
     'link show br0') exit 1 ;;
-    '-o addr show dev br0 scope global') if [ "${FAIL:-}" = address ]; then echo '1: br0 inet 192.0.2.20/24'; else echo '1: br0 inet 192.0.2.10/24'; fi ;;
-    '-o addr show dev lo scope global') echo '2: lo inet 192.0.2.10/24' ;;
+    '-o addr show dev br0 scope global')
+        if [ "${FAIL:-}" = address ]; then echo '1: br0 inet 192.0.2.20/24'; else echo '1: br0 inet 192.0.2.10/24'; fi
+        [ "${FAIL:-}" = autoconf ] || echo '1: br0 inet6 2001:db8::b/64 scope global dynamic noprefixroute' ;;
+    '-o addr show dev lo scope global')
+        echo '2: lo inet 192.0.2.10/24'
+        echo '2: lo inet6 2001:db8::a/64 scope global dynamic noprefixroute' ;;
     '-4 route show default dev '*) echo default ;;
 esac
 STUB
@@ -44,7 +48,7 @@ refused create '--name=br0;bad'
 refused delete
 FAIL=CheckpointCreate refused create --iface=lo
 if grep -q 'con add' "$LOG"; then exit 1; fi
-for failure in address CheckpointDestroy; do
+for failure in address autoconf CheckpointDestroy; do
     FAIL=$failure refused create --iface=lo
     grep -q CheckpointRollback "$LOG"
     [ ! -e "$state" ]
