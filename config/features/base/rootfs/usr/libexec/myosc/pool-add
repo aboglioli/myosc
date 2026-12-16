@@ -10,7 +10,7 @@ shopt -s inherit_errexit
 
 readonly CRYPTSETUP_ATTACH=/usr/lib/systemd/systemd-cryptsetup
 readonly TEST_MAPPING=myosc-pool-test
-formatted_device=
+phase=
 opened_mapping=
 
 die() {
@@ -24,26 +24,36 @@ has_tpm2_enrollment() {
     awk '$2 == "tpm2" { found = 1 } END { exit !found }' <<< "$listing"
 }
 
-# After the disk was formatted, a failure leaves a LUKS container that is not part of the pool: close it and
-# say how to start over, instead of leaving a half-added disk that the next boot would ask about.
+# Membership is indeterminate once the add has started. Never suggest wiping or closing it then.
 explain_partial_add() {
     local status=$?
-    [ "$status" -ne 0 ] && [ -n "$formatted_device" ] || return 0
-    [ -z "$opened_mapping" ] || cryptsetup close "$opened_mapping" 2> /dev/null || true
-    echo "myosc: $formatted_device was formatted but is NOT part of the pool. Check 'btrfs filesystem show /var', then wipe it with 'wipefs --all $formatted_device' and run pool-add again." >&2
+    [ "$status" -ne 0 ] || return 0
+    case $phase in
+        formatting) echo 'myosc: formatting interrupted; the device may have changed' >&2 ;;
+        formatted)
+            if [ -n "$opened_mapping" ]; then cryptsetup close "$opened_mapping" || echo 'Check the remaining mapping' >&2; fi
+            echo 'myosc: formatted, but no pool addition attempted' >&2 ;;
+        adding)
+            # The ioctl may have succeeded even if the process died before reporting success.
+            echo "myosc: pool membership uncertain; leaving $opened_mapping open. Do not erase the device." >&2
+            btrfs filesystem show /var >&2 || echo 'myosc: cannot query pool membership' >&2 ;;
+    esac
 }
 
 refuse_if_in_use() {
-    local device=$1
+    local device=$1 mounts nodes fs
     local holders=(/sys/class/block/"${device##*/}"/holders/*)
     local swap
     [ -b "$device" ] || die "$device is not a block device"
     swap=$(swapon --noheadings --raw --show=NAME) || die "cannot list the active swap"
     ! grep --quiet --line-regexp --fixed-strings "$device" <<< "$swap" || die "$device is active swap"
-    [ -z "$(lsblk --noheadings --output MOUNTPOINTS "$device" | tr -d '[:space:]')" ] || die "$device or one of its partitions is mounted"
-    [ "$(lsblk --noheadings --list --output PATH "$device" | wc -l)" -eq 1 ] || die "$device has partitions; pass the partition to use, or wipe the disk first"
+    mounts=$(lsblk --noheadings --output MOUNTPOINTS "$device") || die "cannot inspect mounts on $device"
+    [ -z "${mounts//[[:space:]]/}" ] || die "$device or one of its partitions is mounted"
+    nodes=$(lsblk --noheadings --list --output PATH "$device") || die "cannot inspect partitions on $device"
+    [ "$nodes" = "$device" ] || die "$device has partitions or dependent devices"
     [ ! -e "${holders[0]}" ] || die "$device is in use by a device-mapper volume"
-    [ -z "$(lsblk --noheadings --output FSTYPE "$device" | tr -d '[:space:]')" ] || die "$device already holds a filesystem or LUKS container; wipe it first (wipefs --all)"
+    fs=$(lsblk --noheadings --output FSTYPE "$device") || die "cannot inspect filesystem on $device"
+    [ -z "${fs//[[:space:]]/}" ] || die "$device already holds a filesystem or LUKS container"
 }
 
 next_label() {
@@ -82,14 +92,16 @@ verify_tpm_unlock() {
 }
 
 main() {
-    local device=${1:-} primary label passphrase uuid name sealed=no
+    local device=${1:-} primary label passphrase uuid name identity current sealed=no
+    [ "$#" -eq 1 ] || die 'usage: pool-add <device>'
     [ "$(id -u)" -eq 0 ] || die "run this with sudo"
     [ -n "$device" ] || die "usage: pool-add <device>"
     if [ ! -t 0 ] || [ ! -t 2 ]; then die "run this in a terminal: it asks for a passphrase"; fi
 
     [ -b "$device" ] || die "$device is not a block device"
     device=$(realpath -- "$device")
-    primary=$(realpath -- "$("$(dirname "$0")/data-device")")
+    primary=$("$(dirname "$0")/data-device")
+    primary=$(realpath -- "$primary")
     [ "$device" != "$primary" ] || die "$device is the data volume itself"
     refuse_if_in_use "$device"
     if has_tpm2_enrollment "$primary"; then
@@ -99,12 +111,18 @@ main() {
     fi
 
     label=$(next_label)
+    identity=$(lsblk --nodeps --noheadings --bytes --output MAJ:MIN,SIZE,SERIAL,WWN,DISK-SEQ "$device")
+    [ -n "$identity" ] || die 'cannot identify device'
     confirm_wipe "$device"
     passphrase=$(read_passphrase "$device")
 
+    refuse_if_in_use "$device"
+    current=$(lsblk --nodeps --noheadings --bytes --output MAJ:MIN,SIZE,SERIAL,WWN,DISK-SEQ "$device")
+    [ "$identity" = "$current" ] || die 'device changed after confirmation'
     trap explain_partial_add EXIT
-    formatted_device=$device
+    phase=formatting
     printf '%s' "$passphrase" | cryptsetup luksFormat --type luks2 --batch-mode --label "$label" --key-file=- "$device"
+    phase=formatted
     if [ "$sealed" = yes ]; then
         printf '%s' "$passphrase" | systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs= --tpm2-public-key-pcrs=11 \
             --unlock-key-file=/dev/stdin "$device"
@@ -115,10 +133,11 @@ main() {
     name="$label-${uuid:0:8}"
     printf '%s' "$passphrase" | cryptsetup open --type luks --allow-discards --key-file=- "$device" "$name"
     opened_mapping=$name
+    phase=adding
     btrfs device add "/dev/mapper/$name" /var
-    formatted_device=
+    phase=
     echo "$device is now part of the pool as $label."
     echo "It unlocks at boot through the TPM2 slot (if sealed) or the passphrase; list the pool with: btrfs filesystem show /var"
 }
 
-main "$@"
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi
