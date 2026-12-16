@@ -11,6 +11,7 @@ mkdir -p "$WORK/images" "$WORK/home" "$WORK/repo/config/trust" "$WORK/repo/scrip
 chmod 700 "$WORK/home"
 cp install-to-disk.sh "$WORK/repo/"
 cp config/image.conf "$WORK/repo/config/"
+cp --recursive config/partitions "$WORK/repo/config/"
 cp --recursive scripts/lib "$WORK/repo/scripts/"
 INSTALLER=$WORK/repo/install-to-disk.sh
 gpg --homedir "$WORK/home" --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "test manifest" ed25519 sign never
@@ -49,6 +50,34 @@ assert_refused "is not a block device" "$INSTALLER" "$WORK/images/demo.raw" "$WO
 (cd "$WORK/images" && echo "$(printf '0%.0s' {1..64})  demo.raw.zst" > SHA256SUMS)
 sign_manifest
 assert_refused "Checksum mismatch" "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst"
+
+(cd "$WORK/images" && sha256sum demo.raw.zst > SHA256SUMS)
+sign_manifest
+head -c 100000 /dev/urandom > "$WORK/images/demo.raw"
+assert_refused "demo.raw is not listed" "$INSTALLER" /dev/null "$WORK/images/demo.raw"
+(cd "$WORK/images" && sha256sum demo.raw.zst demo.raw.zst > SHA256SUMS)
+sign_manifest
+assert_refused "listed more than once" "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst"
+(cd "$WORK/images" && { sha256sum demo.raw.zst; echo "not a checksum"; } > SHA256SUMS)
+sign_manifest
+assert_refused "not a checksum line" "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst"
+
+head -c 300000 /dev/urandom > "$WORK/images/split.raw"
+zstd --quiet "$WORK/images/split.raw" -o "$WORK/images/split.raw.zst"
+split --bytes=100000 --suffix-length=2 --numeric-suffixes "$WORK/images/split.raw.zst" "$WORK/images/split.raw.zst.part"
+rm "$WORK/images/split.raw.zst"
+(cd "$WORK/images" && sha256sum split.raw.zst.part* > SHA256SUMS)
+sign_manifest
+assert_refused "is not a block device" "$INSTALLER" /dev/null "$WORK/images/split.raw.zst.part00"
+mv "$WORK/images/split.raw.zst.part03" "$WORK/held-back"
+assert_refused "split.raw.zst.part03 is missing" "$INSTALLER" /dev/null "$WORK/images/split.raw.zst.part00"
+mv "$WORK/held-back" "$WORK/images/split.raw.zst.part03"
+rm "$WORK/images/split.raw.zst.part01"
+assert_refused "split.raw.zst.part01 is missing" "$INSTALLER" --unverified /dev/null "$WORK/images/split.raw.zst.part00"
+
+rm "$WORK/repo/config/trust/manifest-keyring.pgp"
+assert_refused "no manifest can be trusted" "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst"
+assert_refused "usage:" "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst" extra
 
 head -c 10 /dev/urandom > "$WORK/images/demo.bin"
 assert_refused "Unsupported image" "$INSTALLER" --unverified /dev/null "$WORK/images/demo.bin"
