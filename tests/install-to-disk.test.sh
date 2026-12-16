@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Tests that the installer refuses what it must before touching any device. It never writes to a device.
+# Tests that the installer refuses what it must before touching any device, and that what it writes is the
+# verified image. It never writes to a real device: the complete runs write to a file.
 
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-unset MYOSC_INSTALL_TMPDIR
+unset MYOSC_INSTALL_TMPDIR MYOSC_VERSION VARIANT
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/images" "$WORK/home" "$WORK/repo/config/trust" "$WORK/repo/scripts"
@@ -87,24 +88,126 @@ mv "$WORK/held-back" "$WORK/images/split.raw.zst.part03"
 rm "$WORK/images/split.raw.zst.part01"
 assert_refused "split.raw.zst.part01 is missing" "$INSTALLER" --unverified /dev/null "$WORK/images/split.raw.zst.part00"
 
-# A replacement at confirmation must never become the write source. Stub every disk operation.
+# From here the installer's own main runs to the end. Only the system boundary is replaced: the "device" is a
+# file, sudo runs the command without privileges, and lsblk, swapon and udevadm answer from files in $SIM, so
+# a case can change what the device looks like while the installer waits for the confirmation.
+SIM=$WORK/sim
+DEVICE=$SIM/device
+cat > "$WORK/repo/simulate" << 'SIMULATE'
+source "$(dirname "${BASH_SOURCE[0]}")/install-to-disk.sh"
+
+is_block_device() { [ -f "$1" ]; }
+swapon() { :; }
+lsblk() {
+    case "$*" in
+        '--nodeps --noheadings --output TYPE '*) echo disk ;;
+        '--noheadings --output MOUNTPOINTS '*) cat "$SIM/mountpoints" ;;
+        '--noheadings --list --paths --output NAME '*) echo "$DEVICE" ;;
+        '--noheadings --raw --output TYPE '*) cat "$SIM/types" ;;
+        '--nodeps --noheadings --bytes --output SIZE,MODEL,SERIAL,WWN '*) cat "$SIM/identity" ;;
+        *) echo 'NAME SIZE' ;;
+    esac
+}
+# The last thing the installer does before it asks: the moment a case changes the world.
+udevadm() {
+    case ${AT_CONFIRMATION:-} in
+        replace-download) echo replaced > "$REPLACED_FILE" ;;
+        swap-device) echo 'another disk' > "$SIM/identity" ;;
+        open-holder) echo crypt >> "$SIM/types" ;;
+        mount) echo /mnt > "$SIM/mountpoints" ;;
+    esac
+}
+sudo() {
+    local command=$1
+    shift
+    case $command in
+        blockdev) echo "${DEVICE_BYTES:-1099511627776}" ;;
+        dd) [ -z "${FAIL_WRITE:-}" ] && echo written >> "$SIM/writes" && dd "${@/status=progress/status=none}" ;;
+        partprobe) [ -z "${CORRUPT_AFTER_WRITE:-}" ] || printf x | dd of="$DEVICE" conv=notrunc status=none ;;
+        sfdisk) [ -z "${INVALID_TABLE:-}" ] ;;
+        cmp) cmp "$@" ;;
+        *) echo "unexpected privileged command: $command" >&2; return 1 ;;
+    esac
+}
+
+main "$@"
+SIMULATE
+
+simulate() {
+    rm -rf "$SIM"
+    mkdir -p "$SIM"
+    : > "$DEVICE"
+    : > "$SIM/mountpoints"
+    echo disk > "$SIM/types"
+    echo 'fixture disk' > "$SIM/identity"
+    SIM=$SIM DEVICE=$DEVICE bash "$WORK/repo/simulate" "$@" <<< "${ANSWER-$DEVICE}"
+}
+
+assert_nothing_written() {
+    if [ -e "$SIM/writes" ] || [ -s "$DEVICE" ]; then
+        echo "FAIL: the device was written" >&2
+        exit 1
+    fi
+}
+
 (cd "$WORK/images" && sha256sum demo.raw.zst > SHA256SUMS)
 sign_manifest
 cp "$WORK/images/demo.raw.zst" "$WORK/original.zst"
-head -n -1 "$INSTALLER" > "$WORK/repo/simulate"
-cat >> "$WORK/repo/simulate" <<'SIM'
-require_idle_whole_disk() { :; }
-require_capacity() { :; }
-device_identity() { echo fixture; }
-confirm_erase() { echo replaced > "$ORIGINAL"; }
-write_image() { image_stream "$1"; }
-verify_written_disk() { :; }
-main "$@" > "$RESULT"
-SIM
-# Capture only the bytes written, not the installer's status line.
-ORIGINAL=$WORK/images/demo.raw.zst RESULT=$WORK/result bash "$WORK/repo/simulate" fixture "$WORK/images/demo.raw.zst"
-zstd -dc "$WORK/original.zst" | cmp --bytes=100000 - "$WORK/result"
+zstd -dc "$WORK/original.zst" > "$WORK/original.raw"
+
+# A signed image is written from its private copy: replacing the download at the confirmation changes nothing.
+output=$(AT_CONFIRMATION=replace-download REPLACED_FILE=$WORK/images/demo.raw.zst simulate "$DEVICE" "$WORK/images/demo.raw.zst" 2>&1)
+[[ $output == *"Wrote demo.raw.zst to $DEVICE and verified it."* ]]
+cmp "$WORK/original.raw" "$DEVICE"
+[ "$(cat "$WORK/images/demo.raw.zst")" = replaced ]
 [ -z "$(find "$WORK/images" -name '.install.*')" ]
+cp "$WORK/original.zst" "$WORK/images/demo.raw.zst"
+
+# Nothing is written unless every check before and after the confirmation holds.
+ANSWER=no assert_refused 'not confirmed' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
+assert_nothing_written
+ANSWER='' assert_refused 'not confirmed' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
+assert_nothing_written
+AT_CONFIRMATION=swap-device assert_refused 'changed while waiting' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
+assert_nothing_written
+AT_CONFIRMATION=open-holder assert_refused 'active device-mapper or RAID holders' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
+assert_nothing_written
+AT_CONFIRMATION=mount assert_refused 'has mounted filesystems' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
+assert_nothing_written
+DEVICE_BYTES=99999 assert_refused 'the image needs 100000' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
+assert_nothing_written
+DEVICE_BYTES=100000 assert_refused 'first boot could not create its partitions' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
+assert_nothing_written
+[ -z "$(find "$WORK/images" -name '.install.*')" ]
+
+# A write or a readback that fails is never reported as an installation.
+FAIL_WRITE=yes assert_refused '' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
+CORRUPT_AFTER_WRITE=yes assert_refused 'does not match the image after the write' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
+INVALID_TABLE=yes assert_refused 'partition table of' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
+[ -z "$(find "$WORK/images" -name '.install.*')" ]
+
+# Without a manifest the image is written as it is, and a stream that does not decompress is refused first.
+output=$(simulate --unverified "$DEVICE" "$WORK/images/demo.raw.zst" 2>&1)
+[[ $output == *'WARNING: --unverified'* ]]
+cmp "$WORK/original.raw" "$DEVICE"
+head -c 5000 "$WORK/original.zst" > "$WORK/images/truncated.raw.zst"
+assert_refused 'is empty or does not decompress' simulate --unverified "$DEVICE" "$WORK/images/truncated.raw.zst"
+assert_nothing_written
+: > "$WORK/images/empty.raw"
+assert_refused 'is empty or does not decompress' simulate --unverified "$DEVICE" "$WORK/images/empty.raw"
+assert_nothing_written
+
+# Without an image argument the one local build of the variant is installed; several need a version.
+BUILDS=$WORK/repo/out/builds/workstation
+mkdir -p "$BUILDS/2026.12.13.01" "$BUILDS/2026.12.14.01"
+MYOSC_VERSION=2026.12.13.01 assert_refused 'Missing image' simulate "$DEVICE"
+cp "$WORK/original.raw" "$BUILDS/2026.12.13.01/myosc-workstation_2026.12.13.01_x86-64.raw"
+assert_refused 'Expected one workstation build' simulate "$DEVICE"
+assert_nothing_written
+output=$(MYOSC_VERSION=2026.12.13.01 simulate "$DEVICE" 2>&1)
+[[ $output == *'Local build selected'* ]]
+cmp "$WORK/original.raw" "$DEVICE"
+
 rm "$WORK/repo/config/trust/manifest-keyring.pgp"
 assert_refused "no manifest can be trusted" "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst"
 assert_refused "usage:" "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst" extra
