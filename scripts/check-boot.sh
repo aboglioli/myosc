@@ -39,7 +39,9 @@ fail() {
 
 require_tools() {
     local tool
-    for tool in qemu-system-x86_64 swtpm python3; do
+    local -a tools=(qemu-system-x86_64 python3)
+    [ "$1" = passphrase ] || tools+=(swtpm)
+    for tool in "${tools[@]}"; do
         command -v "$tool" > /dev/null || fail "$tool is not installed"
     done
     [ -w /dev/kvm ] || fail "/dev/kvm is not usable"
@@ -148,10 +150,11 @@ check_passphrase_host() {
     guest "sealing again changes nothing" "myosc data-seal --passphrase | grep --quiet 'without a TPM2 slot; nothing to do'"
 
     scripts/vm-console.py "$SOCKET" run "systemctl reboot" 30 > /dev/null || true
-    scripts/vm-console.py "$SOCKET" type "enter its passphrase or the recovery key(?s:.*?)Please enter passphrase[^\n]*: " "$TEST_PASSPHRASE" 900 \
-        || fail "the boot did not ask for the passphrase"
+    scripts/vm-console.py "$SOCKET" type 900 \
+        "enter its passphrase or the recovery key(?s:.*?)Please enter passphrase[^\n]*: " "not-$TEST_PASSPHRASE" \
+        "Please enter passphrase[^\n]*: " "$TEST_PASSPHRASE" || fail "the boot did not ask for the passphrase, or not again after a wrong one"
     passed=$((passed + 1))
-    echo "ok    the boot asked for the passphrase"
+    echo "ok    the boot asked for the passphrase, and again after a wrong one"
     scripts/vm-console.py "$SOCKET" wait-login 900 || fail "the VM did not come up after the passphrase"
     guest "the volume opened with the passphrase only" "! journalctl --boot --grep 'opened (through the TPM2 slot|with the bootstrap key)' --quiet"
     check_sealed_host
@@ -164,7 +167,7 @@ main() {
         all | tpm | passphrase) ;;
         *) fail "usage: check-boot.sh [tpm | passphrase]" ;;
     esac
-    require_tools
+    require_tools "$scenario"
     stop_vm
     rm -f "$SOCKET.log"
     trap stop_vm EXIT

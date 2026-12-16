@@ -28,15 +28,17 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as serv
                 out, err = proc.communicate(timeout=5)
                 assert proc.returncode == status and not out and not err
                 assert not pathlib.Path(path + '.log').exists()
-    with subprocess.Popen(['scripts/vm-console.py', path, 'type', 'passphrase: ', 'example-sensitive-value', '3'],
+    with subprocess.Popen(['scripts/vm-console.py', path, 'type', '3', 'passphrase: ', 'example-wrong-value', 'passphrase: ', 'example-sensitive-value'],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
         conn, _ = server.accept()
         with conn, conn.makefile('rb') as stream:
             conn.settimeout(5)
             conn.sendall(b'Please enter pass')
             conn.sendall(b'phrase: ')
+            assert stream.readline() == b'example-wrong-value\n'
+            conn.sendall(b'Please enter passphrase: ')
             assert stream.readline() == b'example-sensitive-value\n'
-            out, err = proc.communicate(timeout=5)
+            out, err = proc.communicate(timeout=8)
             assert proc.returncode == 0 and not out and not err
             assert not pathlib.Path(path + '.log').exists()
 PY

@@ -48,9 +48,11 @@ tpm_slot() {
     echo "${BASH_REMATCH[1]}"
 }
 
+# Reads a line as it was typed: without IFS= the shell drops the spaces around it, and another secret than
+# the one the operator typed would be enrolled.
 read_secret() {
     local secret
-    read -r -s -p "$1" secret
+    IFS= read -r -s -p "$1" secret
     echo >&2
     printf '%s' "$secret"
 }
@@ -60,7 +62,7 @@ read_secret() {
 owner_passphrase() {
     local device=$1 bootstrap_slot=$2 passphrase repeated slot
     passphrase=$(read_secret "Passphrase for $device, asked at every boot: ")
-    [ -n "$passphrase" ] || die "the passphrase is empty"
+    [ -n "${passphrase//[[:space:]]/}" ] || die "the passphrase is empty"
     if ! slot=$(printf '%s' "$passphrase" | slot_of_key "$device"); then
         repeated=$(read_secret "Repeat it: ")
         [ "$passphrase" = "$repeated" ] || die "the passphrases differ"
