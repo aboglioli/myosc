@@ -46,17 +46,32 @@ partitions_with() {
     return 0
 }
 
+# find_once <root-partition-uuid>: prints the data partition. Returns 2 while the booted root is not visible
+# yet and 3 while its disk has no data partition yet; both may still appear.
 find_once() {
     local root_uuid=$1 roots disk data
     roots=$(partitions_with PARTUUID "$root_uuid")
     [ -n "$roots" ] || return 2
     [ "$(wc -l <<< "$roots")" -eq 1 ] || die "several partitions claim to be the booted root ($(tr '\n' ' ' <<< "$roots")); refusing to guess which disk to use"
-    disk=$(lsblk --noheadings --paths --output PKNAME "$roots" | head -n1 | tr -d ' ')
+    disk=$(lsblk --nodeps --noheadings --paths --output PKNAME "$roots" | tr -d ' ')
     [ -n "$disk" ] || die "cannot find the disk of $roots"
     data=$(partitions_with PARTTYPE "$VAR_PARTITION_TYPE" "$disk")
-    [ -n "$data" ] || return 2
+    [ -n "$data" ] || return 3
     [ "$(wc -l <<< "$data")" -eq 1 ] || die "$disk has several data partitions ($(tr '\n' ' ' <<< "$data"))"
     echo "$data"
+}
+
+# explain_timeout <status> <root-partition-uuid>: says which of the two was never seen, and shows what was.
+explain_timeout() {
+    local status=$1 root_uuid=$2
+    if [ "$status" -eq 2 ]; then
+        echo "myosc: no partition with the UUID $root_uuid of the booted root after ${WAIT_SECONDS}s" >&2
+    else
+        echo "myosc: no data partition on the disk of the booted root after ${WAIT_SECONDS}s" >&2
+    fi
+    echo "myosc: the partitions that are visible:" >&2
+    lsblk --paths --output PATH,PKNAME,PARTUUID,PARTTYPE >&2 || true
+    exit 1
 }
 
 main() {
@@ -66,8 +81,8 @@ main() {
         status=0
         data=$(find_once "$root_uuid") || status=$?
         [ "$status" -eq 0 ] && { echo "$data"; return; }
-        [ "$status" -eq 2 ] || exit "$status"
-        [ "$waited" -lt "$WAIT_SECONDS" ] || die "no data partition on the disk of the booted root after ${WAIT_SECONDS}s"
+        [ "$status" -eq 2 ] || [ "$status" -eq 3 ] || exit "$status"
+        [ "$waited" -lt "$WAIT_SECONDS" ] || explain_timeout "$status" "$root_uuid"
         sleep 1
         waited=$((waited + 1))
     done
