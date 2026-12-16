@@ -20,14 +20,23 @@ FEATURES_DIR=${FEATURES_DIR:-/config/features}
 selected_features() {
     local feature other conflicts
     for feature in "$@"; do
-        [[ $feature =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "Invalid feature '$feature': lowercase words joined by hyphens" || return 1
-        [ -d "$FEATURES_DIR/$feature" ] && [ ! -L "$FEATURES_DIR/$feature" ] || die "Unknown feature '$feature' (see $FEATURES_DIR)" || return 1
+        if ! [[ $feature =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+            error "Invalid feature '$feature': lowercase words joined by hyphens"
+            return 1
+        fi
+        if [ ! -d "$FEATURES_DIR/$feature" ] || [ -L "$FEATURES_DIR/$feature" ]; then
+            error "Unknown feature '$feature' (see $FEATURES_DIR)"
+            return 1
+        fi
     done
     for feature in "$@"; do
         [ -f "$FEATURES_DIR/$feature/conflicts.txt" ] || continue
         conflicts=$(sed -e 's/#.*//' "$FEATURES_DIR/$feature/conflicts.txt") || return 1
         for other in $conflicts; do
-            [[ " $* " != *" $other "* ]] || die "Features '$feature' and '$other' cannot be combined" || return 1
+            if [[ " $* " == *" $other "* ]]; then
+                error "Features '$feature' and '$other' cannot be combined"
+                return 1
+            fi
         done
     done
     printf '%s\n' base "$@" | awk '!seen[$0]++'

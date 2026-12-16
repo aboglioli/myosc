@@ -78,9 +78,9 @@ create_pcr_key() {
 
 require_existing_keys() {
     local key
-    [ -s config/trust/manifest-keyring.pgp ] || die "config/trust/manifest-keyring.pgp is missing: images could not verify updates (see scripts/generate-manifest-key.sh)" || exit 1
+    [ -s config/trust/manifest-keyring.pgp ] || fatal "config/trust/manifest-keyring.pgp is missing: images could not verify updates (see scripts/generate-manifest-key.sh)"
     for key in boot.key boot.crt pcr.key data.key; do
-        [ -f "$KEYS_DIR/$key" ] || die "$KEYS_DIR/$key is missing and MYOSC_REQUIRE_KEYS forbids creating keys" || exit 1
+        [ -f "$KEYS_DIR/$key" ] || fatal "$KEYS_DIR/$key is missing and MYOSC_REQUIRE_KEYS forbids creating keys"
     done
 }
 
@@ -109,7 +109,7 @@ keys_identity() {
 # base_image_digest: the digest of the Fedora image the build starts from, recorded in the build manifest.
 base_image_digest() {
     local image=registry.fedoraproject.org/fedora:$FEDORA_RELEASE
-    podman pull --quiet "$image" > /dev/null || die "Cannot pull $image" || return 1
+    podman pull --quiet "$image" > /dev/null || fatal "Cannot pull $image"
     podman image inspect --format '{{.Digest}}' "$image"
 }
 
@@ -150,7 +150,7 @@ main() {
             podman_build "$command" --tag "$IMAGE_NAME-$VARIANT-$command"
             ;;
         image)
-            [ ! -e "$OUTPUT_DIR" ] || die "$OUTPUT_DIR exists: choose a new MYOSC_VERSION or move the old build"
+            [ ! -e "$OUTPUT_DIR" ] || fatal "$OUTPUT_DIR exists: choose a new MYOSC_VERSION or move the old build"
             create_keys
             mkdir -p "out/builds/$VARIANT"
             temporary=$(mktemp -d "out/builds/$VARIANT/.building.XXXXXX")

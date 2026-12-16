@@ -10,6 +10,7 @@
 # Usage: upload-release.sh <tag> <release-dir> <variant> <first-variant>
 
 set -euo pipefail
+shopt -s inherit_errexit
 
 SCRIPT_DIR=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 LIB_DIR=$SCRIPT_DIR/lib
@@ -37,8 +38,8 @@ main() {
     # shellcheck source=lib/image-identity.sh
     source "$LIB_DIR/image-identity.sh"
     require_draft "$tag"
-    [ -s "$release/SHA256SUMS" ] || die "$release holds no SHA256SUMS: stage the release first"
-    (cd "$release" && sha256sum --check --quiet SHA256SUMS) || die "$release does not match its manifest"
+    [ -s "$release/SHA256SUMS" ] || fatal "$release holds no SHA256SUMS: stage the release first"
+    (cd "$release" && sha256sum --check --quiet SHA256SUMS) || fatal "$release does not match its manifest"
     cp "$release/SHA256SUMS" "$release/SHA256SUMS.$VARIANT"
 
     for file in "$release"/*; do

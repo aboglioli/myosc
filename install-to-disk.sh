@@ -45,25 +45,25 @@ trusted_directory() {
 
 prepare_snapshot() {
     local parent
-    parent=$(realpath -e -- "${MYOSC_INSTALL_TMPDIR:-$(dirname -- "$1")}") || die 'Cannot resolve snapshot directory'
-    trusted_directory "$parent" || die "Unsafe snapshot path: $parent; set MYOSC_INSTALL_TMPDIR to a trusted directory"
+    parent=$(realpath -e -- "${MYOSC_INSTALL_TMPDIR:-$(dirname -- "$1")}") || fatal 'Cannot resolve snapshot directory'
+    trusted_directory "$parent" || fatal "Unsafe snapshot path: $parent; set MYOSC_INSTALL_TMPDIR to a trusted directory"
     umask 077
     SNAPSHOT=$(mktemp -d -p "$parent" .install.XXXXXX) \
-        || die "Cannot create a copy in $parent; set MYOSC_INSTALL_TMPDIR to a writable directory"
+        || fatal "Cannot create a copy in $parent; set MYOSC_INSTALL_TMPDIR to a writable directory"
     trap 'rm -rf -- "$SNAPSHOT"' EXIT
-    [ "$(stat -c '%u:%a' -- "$SNAPSHOT")" = "$EUID:700" ] || die 'Cannot guarantee a private snapshot directory'
+    [ "$(stat -c '%u:%a' -- "$SNAPSHOT")" = "$EUID:700" ] || fatal 'Cannot guarantee a private snapshot directory'
 }
 
 # manifest_digest <SHA256SUMS> <name>: the checksum of the one line that lists exactly this file.
 manifest_digest() {
     local sums=$1 name=$2 line digest=
     while IFS= read -r line; do
-        [[ $line =~ ^([0-9a-f]{64})\ [\ *](.+)$ ]] || die "$sums: not a checksum line: $line"
+        [[ $line =~ ^([0-9a-f]{64})\ [\ *](.+)$ ]] || fatal "$sums: not a checksum line: $line"
         [ "${BASH_REMATCH[2]}" = "$name" ] || continue
-        [ -z "$digest" ] || die "$name is listed more than once in $sums"
+        [ -z "$digest" ] || fatal "$name is listed more than once in $sums"
         digest=${BASH_REMATCH[1]}
     done < "$sums"
-    [ -n "$digest" ] || die "$name is not listed in $sums"
+    [ -n "$digest" ] || fatal "$name is not listed in $sums"
     echo "$digest"
 }
 
@@ -80,9 +80,9 @@ manifest_parts() {
 require_contiguous_parts() {
     local prefix=$1 index=0 part
     shift
-    [ "$#" -gt 0 ] || die "No parts of $prefix"
+    [ "$#" -gt 0 ] || fatal "No parts of $prefix"
     for part in "$@"; do
-        [ "$(basename "$part")" = "$prefix$(printf '%02d' "$index")" ] || die "$prefix$(printf '%02d' "$index") is missing: the image is incomplete"
+        [ "$(basename "$part")" = "$prefix$(printf '%02d' "$index")" ] || fatal "$prefix$(printf '%02d' "$index") is missing: the image is incomplete"
         index=$((index + 1))
     done
 }
@@ -107,10 +107,10 @@ select_image_files() {
             require_contiguous_parts "$prefix" "${IMAGE_FILES[@]}"
             ;;
         *.raw | *.raw.zst) IMAGE_FILES=("$image") ;;
-        *) die "Unsupported image '$image': expected .raw, .raw.zst or .raw.zst.part00" ;;
+        *) fatal "Unsupported image '$image': expected .raw, .raw.zst or .raw.zst.part00" ;;
     esac
     for name in "${IMAGE_FILES[@]}"; do
-        { [ -f "$name" ] && [ -r "$name" ]; } || die "$name is missing or cannot be read"
+        { [ -f "$name" ] && [ -r "$name" ]; } || fatal "$name is missing or cannot be read"
     done
 }
 
@@ -126,9 +126,9 @@ image_stream() {
 # also the key the installed images use to verify their updates.
 verify_manifest_signature() {
     local sums=$1 keyring=$SCRIPT_DIR/config/trust/manifest-keyring.pgp
-    [ -s "$keyring" ] || die "$keyring is missing, so no manifest can be trusted; pass --unverified to install anyway"
-    [ -f "$sums.gpg" ] || die "No $(basename "$sums").gpg next to the manifest; download it too or pass --unverified"
-    gpgv --keyring "$keyring" "$sums.gpg" "$sums" 2> /dev/null || die "The signature of $sums is not valid for the manifest key"
+    [ -s "$keyring" ] || fatal "$keyring is missing, so no manifest can be trusted; pass --unverified to install anyway"
+    [ -f "$sums.gpg" ] || fatal "No $(basename "$sums").gpg next to the manifest; download it too or pass --unverified"
+    gpgv --keyring "$keyring" "$sums.gpg" "$sums" 2> /dev/null || fatal "The signature of $sums is not valid for the manifest key"
 }
 
 # verify_checksums <SHA256SUMS>: every file of the image has the checksum the manifest lists for it.
@@ -136,8 +136,8 @@ verify_checksums() {
     local sums=$1 file expected actual
     for file in "${IMAGE_FILES[@]}"; do
         expected=$(manifest_digest "$sums" "$(basename "$file")")
-        actual=$(sha256sum -- "$file") || die "Cannot read $file"
-        [ "${actual%% *}" = "$expected" ] || die "Checksum mismatch: $file"
+        actual=$(sha256sum -- "$file") || fatal "Cannot read $file"
+        [ "${actual%% *}" = "$expected" ] || fatal "Checksum mismatch: $file"
     done
 }
 
@@ -155,18 +155,18 @@ device_identity() {
 
 require_idle_whole_disk() {
     local device=$1 nodes mountpoints swap node types
-    [ -b "$device" ] || die "$device is not a block device"
-    [ "$(lsblk --nodeps --noheadings --output TYPE "$device")" = disk ] || die "$device is not a whole disk"
-    nodes=$(lsblk --noheadings --list --paths --output NAME "$device") || die "Cannot list the devices on $device"
+    [ -b "$device" ] || fatal "$device is not a block device"
+    [ "$(lsblk --nodeps --noheadings --output TYPE "$device")" = disk ] || fatal "$device is not a whole disk"
+    nodes=$(lsblk --noheadings --list --paths --output NAME "$device") || fatal "Cannot list the devices on $device"
     mountpoints=$(lsblk --noheadings --output MOUNTPOINTS "$device" | tr -d '[:space:]')
-    [ -z "$mountpoints" ] || die "$device has mounted filesystems, or the running system is on it"
-    swap=$(swapon --noheadings --raw --show=NAME) || die "Cannot list the active swap"
+    [ -z "$mountpoints" ] || fatal "$device has mounted filesystems, or the running system is on it"
+    swap=$(swapon --noheadings --raw --show=NAME) || fatal "Cannot list the active swap"
     while IFS= read -r node; do
-        [ -z "$node" ] || ! grep --quiet --line-regexp --fixed-strings "$(realpath -- "$node")" <<< "$nodes" || die "$device holds active swap"
+        [ -z "$node" ] || ! grep --quiet --line-regexp --fixed-strings "$(realpath -- "$node")" <<< "$nodes" || fatal "$device holds active swap"
     done <<< "$swap"
     types=$(lsblk --noheadings --raw --output TYPE "$device")
     ! grep --quiet --extended-regexp '^(crypt|lvm|raid[0-9]*|dm|mpath|verity)$' <<< "$types" \
-        || die "$device has active device-mapper or RAID holders; close them first"
+        || fatal "$device has active device-mapper or RAID holders; close them first"
 }
 
 size_bytes() {
@@ -185,7 +185,7 @@ installed_size_bytes() {
     local definition value total=$PARTITION_TABLE_BYTES
     for definition in "$SCRIPT_DIR"/config/partitions/*.conf; do
         value=$(sed -n 's/^SizeMinBytes=//p' "$definition")
-        [ -n "$value" ] || die "$definition has no SizeMinBytes"
+        [ -n "$value" ] || fatal "$definition has no SizeMinBytes"
         total=$((total + $(size_bytes "$value")))
     done
     echo "$total"
@@ -193,11 +193,11 @@ installed_size_bytes() {
 
 require_capacity() {
     local device=$1 image_size=$2 device_size installed_size
-    device_size=$(sudo blockdev --getsize64 "$device") || die "Cannot read the size of $device"
+    device_size=$(sudo blockdev --getsize64 "$device") || fatal "Cannot read the size of $device"
     installed_size=$(installed_size_bytes)
-    [ "$device_size" -ge "$image_size" ] || die "$device holds $device_size bytes, the image needs $image_size"
+    [ "$device_size" -ge "$image_size" ] || fatal "$device holds $device_size bytes, the image needs $image_size"
     [ "$device_size" -ge "$installed_size" ] \
-        || die "$device holds $device_size bytes, the installed system needs $installed_size: first boot could not create its partitions"
+        || fatal "$device holds $device_size bytes, the installed system needs $installed_size: first boot could not create its partitions"
 }
 
 confirm_erase() {
@@ -206,7 +206,7 @@ confirm_erase() {
     lsblk --output NAME,SIZE,MODEL,SERIAL,TRAN,WWN "$device"
     udevadm info --query=property --name="$device" | grep --extended-regexp '^(ID_SERIAL|ID_PATH)=' || true
     read -r -p "Erase $device and write the image? Type the device name to confirm: " answer
-    [ "$answer" = "$device" ] || die "not confirmed"
+    [ "$answer" = "$device" ] || fatal "not confirmed"
 }
 
 write_image() {
@@ -217,8 +217,8 @@ write_image() {
 
 verify_written_disk() {
     local image=$1 device=$2 size=$3
-    sudo sfdisk --verify "$device" > /dev/null || die "The partition table of $device is invalid after the write"
-    image_stream "$image" | sudo cmp --bytes="$size" - "$device" || die "$device does not match the image after the write"
+    sudo sfdisk --verify "$device" > /dev/null || fatal "The partition table of $device is invalid after the write"
+    image_stream "$image" | sudo cmp --bytes="$size" - "$device" || fatal "$device does not match the image after the write"
 }
 
 main() {
@@ -227,26 +227,26 @@ main() {
         unverified=true
         shift
     done
-    { [ "$#" -ge 1 ] && [ "$#" -le 2 ]; } || die "usage: install-to-disk.sh [--unverified] <device> [image]"
+    { [ "$#" -ge 1 ] && [ "$#" -le 2 ]; } || fatal "usage: install-to-disk.sh [--unverified] <device> [image]"
     device=$1
     if [ -n "${2:-}" ]; then
         image=$(realpath -- "$2")
-        [ -f "$image" ] || die "$image does not exist"
+        [ -f "$image" ] || fatal "$image does not exist"
         if [ "$unverified" = true ]; then
             warn_unverified
         else
             sums=$(dirname "$image")/SHA256SUMS
-            [ -f "$sums" ] || die "No SHA256SUMS next to $image; download it with the image or pass --unverified"
+            [ -f "$sums" ] || fatal "No SHA256SUMS next to $image; download it with the image or pass --unverified"
             # Authenticate private copies. Confirmation may leave a long window before the write.
             prepare_snapshot "$image"
-            [ -f "$sums.gpg" ] || die "No SHA256SUMS.gpg next to the manifest"
+            [ -f "$sums.gpg" ] || fatal "No SHA256SUMS.gpg next to the manifest"
             cp -- "$sums" "$sums.gpg" "$SNAPSHOT/"
             sums=$SNAPSHOT/SHA256SUMS
             verify_manifest_signature "$sums"
         fi
     else
         image=$(local_build_image "$SCRIPT_DIR/$OUTPUT_DIR/builds")
-        [ -n "$image" ] || die "no image in $OUTPUT_DIR, build one first"
+        [ -n "$image" ] || fatal "no image in $OUTPUT_DIR, build one first"
         echo 'Local build selected; no signed release manifest is checked.' >&2
     fi
     select_image_files "$image" "$sums"
@@ -261,12 +261,12 @@ main() {
     fi
     require_idle_whole_disk "$device"
     size=$(image_stream "$image" | wc -c)
-    [ "$size" -gt 0 ] || die "$image is empty or does not decompress"
+    [ "$size" -gt 0 ] || fatal "$image is empty or does not decompress"
     require_capacity "$device" "$size"
     identity=$(device_identity "$device")
     confirm_erase "$device" "$image"
     require_idle_whole_disk "$device"
-    [ "$(device_identity "$device")" = "$identity" ] || die "$device changed while waiting for the confirmation"
+    [ "$(device_identity "$device")" = "$identity" ] || fatal "$device changed while waiting for the confirmation"
     write_image "$image" "$device"
     verify_written_disk "$image" "$device" "$size"
     [ -z "$sums" ] || verify_checksums "$sums"

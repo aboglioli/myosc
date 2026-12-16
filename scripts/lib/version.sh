@@ -12,10 +12,18 @@ readonly VERSION_PATTERN='^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}(-(beta|rc)\.[0
 
 validate_version() {
     local version=$1
-    [[ $version =~ $VERSION_PATTERN ]] || die "Invalid version '$version': expected YYYY.MM.DD.NN or YYYY.MM.DD.NN-beta.N or -rc.N" || return 1
-    date --utc --date="${version:0:4}-${version:5:2}-${version:8:2}" > /dev/null 2>&1 \
-        || die "Invalid version '$version': ${version:0:10} is not a calendar date" || return 1
-    [ "${#version}" -le "$((GPT_LABEL_LIMIT - LONGEST_LABEL_OVERHEAD))" ] || die "Version '$version' is too long for a partition label" || return 1
+    if ! [[ $version =~ $VERSION_PATTERN ]]; then
+        error "Invalid version '$version': expected YYYY.MM.DD.NN or YYYY.MM.DD.NN-beta.N or -rc.N"
+        return 1
+    fi
+    if ! date --utc --date="${version:0:4}-${version:5:2}-${version:8:2}" > /dev/null 2>&1; then
+        error "Invalid version '$version': ${version:0:10} is not a calendar date"
+        return 1
+    fi
+    if [ "${#version}" -gt "$((GPT_LABEL_LIMIT - LONGEST_LABEL_OVERHEAD))" ]; then
+        error "Version '$version' is too long for a partition label"
+        return 1
+    fi
 }
 
 is_prerelease_version() {

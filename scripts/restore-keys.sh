@@ -23,9 +23,9 @@ staging=
 
 restore() {
     local variable=$1 file=$2
-    [ -n "${!variable:-}" ] || die "$variable is not set" || return 1
-    printf '%s' "${!variable}" | base64 --decode > "$file" 2> /dev/null || die "$variable is not valid base64" || return 1
-    [ -s "$file" ] || die "$variable is empty" || return 1
+    [ -n "${!variable:-}" ] || fatal "$variable is not set"
+    printf '%s' "${!variable}" | base64 --decode > "$file" 2> /dev/null || fatal "$variable is not valid base64"
+    [ -s "$file" ] || fatal "$variable is empty"
 }
 
 normalized_fingerprint() {
@@ -34,24 +34,24 @@ normalized_fingerprint() {
 
 validate_keys() {
     local keys=$1 certificate_key private_key fingerprint pcr_fingerprint
-    certificate_key=$(openssl x509 -in "$keys/boot.crt" -noout -pubkey 2> /dev/null) || die "boot.crt is not a certificate" || return 1
-    private_key=$(openssl pkey -in "$keys/boot.key" -pubout 2> /dev/null) || die "boot.key is not a private key" || return 1
-    [ -n "$certificate_key" ] || die "boot.crt carries no public key" || return 1
-    [ "$certificate_key" = "$private_key" ] || die "boot.crt does not belong to boot.key" || return 1
-    openssl x509 -in "$keys/boot.crt" -noout -checkend 0 > /dev/null || die "boot.crt has expired" || return 1
-    openssl pkey -in "$keys/pcr.key" -noout 2> /dev/null || die "pcr.key is not a private key" || return 1
-    [ "$(stat -c %s "$keys/data.key")" -eq "$DATA_KEY_BYTES" ] || die "data.key must be $DATA_KEY_BYTES bytes" || return 1
-    fingerprint=$(openssl x509 -in "$keys/boot.crt" -noout -fingerprint -sha256) || die "Cannot read the fingerprint of boot.crt" || return 1
+    certificate_key=$(openssl x509 -in "$keys/boot.crt" -noout -pubkey 2> /dev/null) || fatal "boot.crt is not a certificate"
+    private_key=$(openssl pkey -in "$keys/boot.key" -pubout 2> /dev/null) || fatal "boot.key is not a private key"
+    [ -n "$certificate_key" ] || fatal "boot.crt carries no public key"
+    [ "$certificate_key" = "$private_key" ] || fatal "boot.crt does not belong to boot.key"
+    openssl x509 -in "$keys/boot.crt" -noout -checkend 0 > /dev/null || fatal "boot.crt has expired"
+    openssl pkey -in "$keys/pcr.key" -noout 2> /dev/null || fatal "pcr.key is not a private key"
+    [ "$(stat -c %s "$keys/data.key")" -eq "$DATA_KEY_BYTES" ] || fatal "data.key must be $DATA_KEY_BYTES bytes"
+    fingerprint=$(openssl x509 -in "$keys/boot.crt" -noout -fingerprint -sha256) || fatal "Cannot read the fingerprint of boot.crt"
     fingerprint=$(normalized_fingerprint "$fingerprint")
     if [ -n "${BOOT_FINGERPRINT:-}" ] && [ "$fingerprint" != "$(normalized_fingerprint "$BOOT_FINGERPRINT")" ]; then
-        die "boot.crt is not the expected certificate: its fingerprint is $fingerprint" || return 1
+        fatal "boot.crt is not the expected certificate: its fingerprint is $fingerprint"
     fi
     pcr_fingerprint=$(openssl pkey -in "$keys/pcr.key" -pubout -outform DER | sha256sum | cut -d' ' -f1) || return 1
     if [ -n "${PCR_FINGERPRINT:-}" ] && [ "$pcr_fingerprint" != "$(normalized_fingerprint "$PCR_FINGERPRINT")" ]; then
-        die 'unexpected TPM policy public key' || return 1
+        fatal 'unexpected TPM policy public key'
     fi
     if [ -n "${MYOSC_REQUIRE_KEYS:-}" ] && { [ -z "${BOOT_FINGERPRINT:-}" ] || [ -z "${PCR_FINGERPRINT:-}" ]; }; then
-        die 'release builds require both boot and TPM policy fingerprints' || return 1
+        fatal 'release builds require both boot and TPM policy fingerprints'
     fi
     echo "boot certificate: $fingerprint"
     echo "TPM policy public key: $pcr_fingerprint"

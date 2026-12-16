@@ -12,25 +12,36 @@ release_state() {
         case $answer in
             true) echo draft ;;
             false) echo published ;;
-            *) die "Unexpected answer about release $tag: $answer" || return 1 ;;
+            *)
+                error "Unexpected answer about release $tag: $answer"
+                return 1
+                ;;
         esac
         return
     fi
-    [[ $answer == *"release not found"* ]] || die "Cannot read release $tag: $answer" || return 1
+    if [[ $answer != *"release not found"* ]]; then
+        error "Cannot read release $tag: $answer"
+        return 1
+    fi
     echo missing
 }
 
 require_draft() {
     local tag=$1 state
     state=$(release_state "$tag") || return 1
-    [ "$state" = draft ] || die "Release $tag is $state, not a draft: a published release is never changed" || return 1
+    if [ "$state" != draft ]; then
+        error "Release $tag is $state, not a draft: a published release is never changed"
+        return 1
+    fi
 }
 
 # release_assets <tag>: one line per uploaded file, as "<sha256>  <name>", like a checksum manifest.
 release_assets() {
     local tag=$1 assets
-    assets=$(gh release view "$tag" --json assets --jq '.assets[] | "\(.digest // "" | ltrimstr("sha256:"))  \(.name)"') \
-        || die "Cannot list the files of release $tag" || return 1
+    if ! assets=$(gh release view "$tag" --json assets --jq '.assets[] | "\(.digest // "" | ltrimstr("sha256:"))  \(.name)"'); then
+        error "Cannot list the files of release $tag"
+        return 1
+    fi
     sort --key=2 <<< "$assets"
 }
 
@@ -39,7 +50,9 @@ require_uploaded() {
     local tag=$1 manifest=$2 assets line
     assets=$(release_assets "$tag") || return 1
     while IFS= read -r line; do
-        grep --quiet --line-regexp --fixed-strings "$line" <<< "$assets" \
-            || die "Release $tag does not hold ${line#*  } with the staged content" || return 1
+        if ! grep --quiet --line-regexp --fixed-strings "$line" <<< "$assets"; then
+            error "Release $tag does not hold ${line#*  } with the staged content"
+            return 1
+        fi
     done < "$manifest"
 }

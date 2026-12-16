@@ -39,18 +39,18 @@ compress() {
 
 require_empty_directory() {
     local directory=$1
-    [ -z "$(ls -A "$directory" 2> /dev/null)" ] || die "$directory is not empty: stage into a new directory" || return 1
+    [ -z "$(ls -A "$directory" 2> /dev/null)" ] || fatal "$directory is not empty: stage into a new directory"
 }
 
 require_artifacts() {
     local artifacts=$1 version=$2 file
     for file in root.hash root.erofs root.verity root.verity-sig boot.der build-manifest.json "$(artifact_name "$version" .efi)" "$(artifact_name "$version" .raw)"; do
-        [ -s "$artifacts/$file" ] || die "Missing artifact: $artifacts/$file" || return 1
+        [ -s "$artifacts/$file" ] || fatal "Missing artifact: $artifacts/$file"
     done
 }
 
 require_root_hash() {
-    [[ $1 =~ ^[0-9a-f]{64}$ ]] || die "root.hash does not hold a SHA-256 root hash" || return 1
+    [[ $1 =~ ^[0-9a-f]{64}$ ]] || fatal "root.hash does not hold a SHA-256 root hash"
 }
 
 # The command line must name the root hash exactly once, as a whole argument: a second roothash= or a hash
@@ -58,20 +58,20 @@ require_root_hash() {
 require_uki_pins_root_hash() {
     local uki=$1 root_hash=$2 command_line argument
     local -a pinned=()
-    command_line=$(python3 -I "$SCRIPT_DIR/uki-section.py" "$uki" .cmdline) || die "Cannot read the command line of $uki" || return 1
+    command_line=$(python3 -I "$SCRIPT_DIR/uki-section.py" "$uki" .cmdline) || fatal "Cannot read the command line of $uki"
     for argument in $command_line; do
         [[ $argument != roothash=* ]] || pinned+=("${argument#roothash=}")
     done
-    [ "${#pinned[@]}" -eq 1 ] && [ "${pinned[0]}" = "$root_hash" ] \
-        || die "$uki does not pin root hash $root_hash: the artifacts come from different builds" || return 1
+    { [ "${#pinned[@]}" -eq 1 ] && [ "${pinned[0]}" = "$root_hash" ]; } \
+        || fatal "$uki does not pin root hash $root_hash: the artifacts come from different builds"
 }
 
 require_uki_identity() {
     local uki=$1 version=$2 os_release field
-    os_release=$(python3 -I "$SCRIPT_DIR/uki-section.py" "$uki" .osrel) || die "Cannot read the os-release of $uki" || return 1
+    os_release=$(python3 -I "$SCRIPT_DIR/uki-section.py" "$uki" .osrel) || fatal "Cannot read the os-release of $uki"
     for field in "IMAGE_ID=$IMAGE_NAME" "IMAGE_VERSION=$version" "VARIANT_ID=$VARIANT"; do
         grep --quiet --line-regexp --fixed-strings "$field" <<< "$os_release" \
-            || die "$uki is not $field: it was built as another image" || return 1
+            || fatal "$uki is not $field: it was built as another image"
     done
 }
 
@@ -82,7 +82,7 @@ certificate_fingerprint() {
 }
 
 require_uki_signed_by() {
-    sbverify --cert "$2" "$1" > /dev/null || die "$1 is not signed with boot.der or has been modified"
+    sbverify --cert "$2" "$1" > /dev/null || fatal "$1 is not signed with boot.der or has been modified"
 }
 
 require_manifest() {
@@ -95,7 +95,7 @@ require_manifest() {
         and (.boot_certificate_sha256 | gsub(":"; "") | ascii_downcase) == $cert
         and (.git_revision | test("^([a-f0-9]{64}|unknown)$"))
         and ($revision == "" or .git_revision == $revision))' "$manifest" > /dev/null \
-        || die "$manifest does not match the build"
+        || fatal "$manifest does not match the build"
 }
 
 # The signature partition is a JSON document padded with zeros: it must name this root hash and this
@@ -103,22 +103,22 @@ require_manifest() {
 require_root_hash_signature() {
     local signature_file=$1 root_hash=$2 certificate=$3 expected=$4 workdir=$5 document
     document=$(tr -d '\0' < "$signature_file")
-    [[ $document =~ \"rootHash\":\"([0-9a-f]+)\" ]] && [ "${BASH_REMATCH[1]}" = "$root_hash" ] \
-        || die "root.verity-sig does not sign root hash $root_hash" || return 1
-    [[ $document =~ \"certificateFingerprint\":\"([0-9a-f]+)\" ]] && [ "${BASH_REMATCH[1]}" = "$expected" ] \
-        || die "root.verity-sig names another certificate than boot.der" || return 1
-    [[ $document =~ \"signature\":\"([A-Za-z0-9+/=]+)\" ]] || die "root.verity-sig carries no signature" || return 1
-    base64 --decode <<< "${BASH_REMATCH[1]}" > "$workdir/root.p7s" || die "The signature in root.verity-sig is not base64" || return 1
+    { [[ $document =~ \"rootHash\":\"([0-9a-f]+)\" ]] && [ "${BASH_REMATCH[1]}" = "$root_hash" ]; } \
+        || fatal "root.verity-sig does not sign root hash $root_hash"
+    { [[ $document =~ \"certificateFingerprint\":\"([0-9a-f]+)\" ]] && [ "${BASH_REMATCH[1]}" = "$expected" ]; } \
+        || fatal "root.verity-sig names another certificate than boot.der"
+    [[ $document =~ \"signature\":\"([A-Za-z0-9+/=]+)\" ]] || fatal "root.verity-sig carries no signature"
+    base64 --decode <<< "${BASH_REMATCH[1]}" > "$workdir/root.p7s" || fatal "The signature in root.verity-sig is not base64"
     printf '%s' "$root_hash" > "$workdir/root.hash"
     openssl smime -verify -binary -inform der -in "$workdir/root.p7s" -content "$workdir/root.hash" \
         -certfile "$certificate" -nointern -noverify -out /dev/null 2> /dev/null \
-        || die "The signature in root.verity-sig is not boot.der's signature of the root hash" || return 1
+        || fatal "The signature in root.verity-sig is not boot.der's signature of the root hash"
 }
 
 require_verity_tree() {
     local artifacts=$1 root_hash=$2
     veritysetup verify "$artifacts/root.erofs" "$artifacts/root.verity" "$root_hash" > /dev/null 2>&1 \
-        || die "root.erofs and root.verity do not match root hash $root_hash" || return 1
+        || fatal "root.erofs and root.verity do not match root hash $root_hash"
 }
 
 # Work in bytes even on disks with non-512-byte sectors. Refuse ambiguous partitions.
@@ -133,9 +133,9 @@ partition_start_bytes() {
 # installed from it would run another system than the one its updates continue.
 require_disk_holds() {
     local image=$1 uuid=$2 content=$3 start
-    start=$(partition_start_bytes "${4:-uuid}" "$uuid" "$(stat -c %s "$content")") || die "$image has no matching partition $uuid: it is the disk of another build" || return 1
+    start=$(partition_start_bytes "${4:-uuid}" "$uuid" "$(stat -c %s "$content")") || fatal "$image has no matching partition $uuid: it is the disk of another build"
     cmp --silent --bytes="$(stat -c %s "$content")" --ignore-initial="$start:0" "$image" "$content" \
-        || die "$image does not hold $(basename "$content")" || return 1
+        || fatal "$image does not hold $(basename "$content")"
 }
 
 stage_disk_image() {
@@ -144,7 +144,7 @@ stage_disk_image() {
     compress "$image" "$compressed"
     [ "$(stat -c %s "$compressed")" -le "$ASSET_LIMIT_BYTES" ] && return
     split --bytes="$PART_BYTES" --suffix-length=2 --numeric-suffixes "$compressed" "$compressed.part"
-    cat "$compressed".part[0-9][0-9] | cmp --silent - "$compressed" || die "The parts of $compressed do not add up to it" || return 1
+    cat "$compressed".part[0-9][0-9] | cmp --silent - "$compressed" || fatal "The parts of $compressed do not add up to it"
     rm "$compressed"
 }
 
@@ -153,11 +153,11 @@ verify_parts() {
     local prefix=${1%00} index=0 part
     local -a parts=()
     for part in "$prefix"[0-9][0-9]; do
-        [ "$part" = "$prefix$(printf '%02d' "$index")" ] || die "$(basename "$part") is out of sequence: a part is missing" || return 1
+        [ "$part" = "$prefix$(printf '%02d' "$index")" ] || fatal "$(basename "$part") is out of sequence: a part is missing"
         parts+=("$part")
         index=$((index + 1))
     done
-    cat "${parts[@]}" | zstd --test --quiet || die "The parts of $(basename "${prefix%.part}") are not one complete image" || return 1
+    cat "${parts[@]}" | zstd --test --quiet || fatal "The parts of $(basename "${prefix%.part}") are not one complete image"
 }
 
 verify_release() {
@@ -165,15 +165,15 @@ verify_release() {
     (cd "$release" && sha256sum --check --quiet SHA256SUMS)
     for file in "$release"/*.zst; do
         [ -e "$file" ] || continue
-        zstd --test --quiet "$file" || die "$file is damaged" || return 1
+        zstd --test --quiet "$file" || fatal "$file is damaged"
     done
     for file in "$release"/*.part*; do
         [ -e "$file" ] || continue
-        [[ $file == *.part00 ]] || [ -e "${file%.part*}.part00" ] || die "$(basename "$file") has no first part" || return 1
+        [[ $file == *.part00 ]] || [ -e "${file%.part*}.part00" ] || fatal "$(basename "$file") has no first part"
         [[ $file != *.part00 ]] || verify_parts "$file" || return 1
     done
     while IFS= read -r file; do
-        [ "$(stat -c %s "$file")" -le "$ASSET_LIMIT_BYTES" ] || die "$file exceeds the size of a release file" || return 1
+        [ "$(stat -c %s "$file")" -le "$ASSET_LIMIT_BYTES" ] || fatal "$file exceeds the size of a release file"
     done < <(find "$release" -type f)
 }
 
@@ -192,7 +192,7 @@ main() {
 
     workdir=$(mktemp -d)
     trap 'rm -rf "$workdir"' EXIT
-    openssl x509 -inform der -in "$artifacts/boot.der" -out "$workdir/boot.crt" 2> /dev/null || die "boot.der is not a certificate"
+    openssl x509 -inform der -in "$artifacts/boot.der" -out "$workdir/boot.crt" 2> /dev/null || fatal "boot.der is not a certificate"
     fingerprint=$(certificate_fingerprint -in "$workdir/boot.crt")
     require_uki_pins_root_hash "$uki" "$root_hash"
     require_uki_identity "$uki" "$version"
@@ -207,7 +207,7 @@ main() {
     local esp
     esp=$(partition_start_bytes type c12a7328-f81f-11d2-ba4b-00a0c93ec93b 1)
     mcopy -i "$image@@$esp" "::/EFI/Linux/$(basename "$uki")" - | cmp --silent - "$uki" \
-        || die "The disk ESP does not contain the staged UKI"
+        || fatal "The disk ESP does not contain the staged UKI"
 
     mkdir -p "$release"
     compress "$artifacts/root.erofs" "$release/$(artifact_name "$version" "_${root_uuid}.root.raw.zst")"

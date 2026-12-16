@@ -66,7 +66,7 @@ main() {
         printf '  "packages": %s\n' "$(rpm --root "$root" --query --all --queryformat '%{NEVRA}\n' | sort | json_array)"
         printf '}\n'
     } > "$output"
-    python3 -I -m json.tool "$output" > /dev/null || die "$output is not valid JSON"
+    python3 -I -m json.tool "$output" > /dev/null || fatal "$output is not valid JSON"
 }
 
 main "$@"
