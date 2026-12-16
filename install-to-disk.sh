@@ -214,7 +214,8 @@ main() {
             [ -f "$sums" ] || die "No SHA256SUMS next to $image; download it with the image or pass --unverified"
             # Authenticate private copies. Confirmation may leave a long window before the write.
             umask 077
-            SNAPSHOT=$(mktemp -d)
+            SNAPSHOT=$(mktemp -d -p "$(dirname "$image")" .install.XXXXXX) \
+                || die "Cannot create a private copy next to $image; keep the release files in a writable directory"
             trap 'rm -rf -- "$SNAPSHOT"' EXIT
             [ -f "$sums.gpg" ] || die "No SHA256SUMS.gpg next to the manifest"
             cp -- "$sums" "$sums.gpg" "$SNAPSHOT/"

@@ -92,6 +92,7 @@ SIM
 # Capture only the bytes written, not the installer's status line.
 ORIGINAL=$WORK/images/demo.raw.zst RESULT=$WORK/result bash "$WORK/repo/simulate" fixture "$WORK/images/demo.raw.zst"
 zstd -dc "$WORK/original.zst" | cmp --bytes=100000 - "$WORK/result"
+[ -z "$(find "$WORK/images" -name '.install.*')" ]
 rm "$WORK/repo/config/trust/manifest-keyring.pgp"
 assert_refused "no manifest can be trusted" "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst"
 assert_refused "usage:" "$INSTALLER" /dev/null "$WORK/images/demo.raw.zst" extra
