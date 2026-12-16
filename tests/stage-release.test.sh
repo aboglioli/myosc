@@ -153,6 +153,28 @@ assert_refused "Missing artifact" stage "$WORK/missing"
 make_artifacts
 assert_refused "Invalid version" scripts/stage-release.sh "$ARTIFACTS" "$WORK/bad-version" dev
 
+# A release directory is filled only when everything passed: a refusal leaves nothing a later step could upload.
+assert_refused "Invalid zstd level" env RELEASE_ZSTD_LEVEL=99 scripts/stage-release.sh "$ARTIFACTS" "$WORK/bad-level" "$VERSION"
+assert_refused "exceeds the size of a release file" env ASSET_LIMIT_BYTES=100000 PART_BYTES=100000 scripts/stage-release.sh "$ARTIFACTS" "$WORK/too-large" "$VERSION"
+mkdir "$WORK/empty"
+assert_refused "Missing artifact" scripts/stage-release.sh "$WORK/empty" "$WORK/no-artifacts" "$VERSION"
+leftovers=$(find "$WORK" -maxdepth 1 \( -name '.staging.*' -o -name bad-level -o -name too-large -o -name no-artifacts -o -name missing -o -name tampered \))
+[ -z "$leftovers" ] || { echo "FAIL: a refused release left files behind: $leftovers" >&2; exit 1; }
+mkdir "$WORK/existing-empty"
+stage "$WORK/existing-empty"
+if [ "$(wc -l < "$WORK/existing-empty/SHA256SUMS")" -ne 7 ] || [ "$(find "$WORK/existing-empty" -type f | wc -l)" -ne 8 ]; then
+    echo "FAIL: an existing empty directory does not hold the seven release files and their manifest" >&2
+    exit 1
+fi
+staged_is() {
+    zstd --decompress --stdout --quiet "$1" | cmp --silent - "$2" || { echo "FAIL: ${1##*/} is not $2" >&2; exit 1; }
+}
+staged_is "$WORK/existing-empty/${NAME}_$(root_partition_uuid "$ROOT_HASH").root.raw.zst" "$ARTIFACTS/root.erofs"
+staged_is "$WORK/existing-empty/${NAME}_$(verity_partition_uuid "$ROOT_HASH").verity.raw.zst" "$ARTIFACTS/root.verity"
+staged_is "$WORK/existing-empty/$NAME.verity-sig.raw.zst" "$ARTIFACTS/root.verity-sig"
+staged_is "$WORK/existing-empty/$NAME.raw.zst" "$ARTIFACTS/$NAME.raw"
+cmp --silent "$WORK/existing-empty/$NAME.efi" "$ARTIFACTS/$NAME.efi" || { echo "FAIL: the staged UKI is not the artifact" >&2; exit 1; }
+
 head -c 600000 /dev/urandom | dd of="$ARTIFACTS/$NAME.raw" bs=512 seek=12288 conv=notrunc status=none
 ASSET_LIMIT_BYTES=400000 PART_BYTES=250000 stage "$WORK/parts"
 [ "$(find "$WORK/parts" -name "$NAME.raw.zst.part0[0-9]" | wc -l)" -ge 3 ] || { echo "FAIL: the disk image was not split" >&2; exit 1; }

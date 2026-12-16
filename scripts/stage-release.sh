@@ -9,9 +9,10 @@
 #                         the UKI is this version and variant, is signed with the shipped certificate and
 #                         pins the sealed root hash; the hash is signed by that certificate and matches the
 #                         root and its hash tree; and the disk image holds that same root and UKI.
-#   2. stage              write the release files.
+#   2. stage              write the release files into a private directory.
 #   3. verify the release checksums, compressed streams, parts and sizes of what was written.
-# The release directory must not exist or must be empty, so files of another build can never be mixed in.
+# The release directory is only filled when all three passed. It must not exist or must be empty, so files
+# of another build can never be mixed in.
 #
 # Usage: stage-release.sh <artifacts-dir> <release-dir> <version>
 # Environment: ASSET_LIMIT_BYTES (largest release file, default 2000 MiB), PART_BYTES (size of each part of a
@@ -42,27 +43,35 @@ readonly ESP_PARTITION_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
 readonly USAGE='usage: stage-release.sh <artifacts-dir> <release-dir> <version>'
 
 workdir=
+staging=
 
 main() {
     [ "$#" -eq 3 ] || fatal "$USAGE"
-    local artifacts=$1 release=$2 version=$3 root_hash
+    local artifacts=$1 release=$2 version=$3 root_hash zstd_level
 
     validate_version "$version"
     require_empty_directory "$release"
+    zstd_level=$(release_zstd_level)
     workdir=$(mktemp -d)
-    trap 'rm -rf -- "$workdir"' EXIT
+    trap remove_private_directories EXIT
 
     require_artifacts "$artifacts" "$version"
     root_hash=$(read_root_hash "$artifacts/root.hash")
     verify_build "$artifacts" "$version" "$root_hash" "$workdir"
 
-    mkdir -p "$release"
-    stage_update_files "$artifacts" "$release" "$version" "$root_hash"
-    stage_install_image "$artifacts" "$release" "$version"
-    stage_metadata "$artifacts" "$release" "$version"
-    write_checksums "$release"
+    mkdir -p "$(dirname "$release")"
+    staging=$(mktemp -d "$(dirname "$release")/.staging.XXXXXX")
+    stage_update_files "$artifacts" "$staging" "$version" "$root_hash" "$zstd_level"
+    stage_install_image "$artifacts" "$staging" "$version" "$zstd_level"
+    stage_metadata "$artifacts" "$staging" "$version"
+    write_checksums "$staging"
 
-    verify_release "$release"
+    verify_release "$staging"
+    publish_staged_files "$staging" "$release"
+}
+
+remove_private_directories() {
+    rm -rf -- "$workdir" "$staging"
 }
 
 # --- 1. verify the build ---------------------------------------------------------------------------------
@@ -225,26 +234,26 @@ verify_partition_holds() {
 # --- 2. stage --------------------------------------------------------------------------------------------
 
 compress() {
-    local source=$1 target=$2
-    zstd --quiet --force "-$(release_zstd_level)" --threads=0 -o "$target" "$source"
+    local source=$1 target=$2 zstd_level=$3
+    zstd --quiet --force "-$zstd_level" --threads=0 -o "$target" "$source"
 }
 
 # What sysupdate downloads: one file per partition it writes, and the UKI it copies to the ESP.
 stage_update_files() {
-    local artifacts=$1 directory=$2 version=$3 root_hash=$4 root_uuid verity_uuid
+    local artifacts=$1 directory=$2 version=$3 root_hash=$4 zstd_level=$5 root_uuid verity_uuid
     root_uuid=$(root_partition_uuid "$root_hash")
     verity_uuid=$(verity_partition_uuid "$root_hash")
-    compress "$artifacts/root.erofs" "$directory/$(artifact_name "$version" "_${root_uuid}.root.raw.zst")"
-    compress "$artifacts/root.verity" "$directory/$(artifact_name "$version" "_${verity_uuid}.verity.raw.zst")"
-    compress "$artifacts/root.verity-sig" "$directory/$(artifact_name "$version" .verity-sig.raw.zst)"
+    compress "$artifacts/root.erofs" "$directory/$(artifact_name "$version" "_${root_uuid}.root.raw.zst")" "$zstd_level"
+    compress "$artifacts/root.verity" "$directory/$(artifact_name "$version" "_${verity_uuid}.verity.raw.zst")" "$zstd_level"
+    compress "$artifacts/root.verity-sig" "$directory/$(artifact_name "$version" .verity-sig.raw.zst)" "$zstd_level"
     cp "$artifacts/$(artifact_name "$version" .efi)" "$directory/"
 }
 
 # What the installer downloads: the whole disk, in parts when one file would exceed the release limit.
 stage_install_image() {
-    local artifacts=$1 directory=$2 version=$3 compressed
+    local artifacts=$1 directory=$2 version=$3 zstd_level=$4 compressed
     compressed=$directory/$(artifact_name "$version" .raw.zst)
-    compress "$artifacts/$(artifact_name "$version" .raw)" "$compressed"
+    compress "$artifacts/$(artifact_name "$version" .raw)" "$compressed" "$zstd_level"
     if [ "$(stat -c %s "$compressed")" -le "$ASSET_LIMIT_BYTES" ]; then
         return
     fi
@@ -298,6 +307,12 @@ verify_parts() {
         index=$((index + 1))
     done
     cat "${parts[@]}" | zstd --test --quiet || fatal "The parts of ${image##*/} are not one complete image"
+}
+
+publish_staged_files() {
+    local staging=$1 release=$2
+    mkdir -p "$release"
+    mv -- "$staging"/* "$release"/
 }
 
 main "$@"
