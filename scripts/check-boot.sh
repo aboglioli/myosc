@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Boots the newest image of out/ in a throwaway VM and checks the first-boot lifecycle on a running system:
+# Boots a selected local image in a throwaway VM and checks the first-boot lifecycle on a running system:
 # a healthy enforcing boot (an image written to a disk is not on trial, so marking a boot as good is only
 # checked when the entry carries a boot counter), the /etc overlay, an administrator account, sealing the data volume to the TPM
 # with a recovery key, and a second boot that unlocks without the bootstrap key and without a prompt.
@@ -9,17 +9,19 @@
 # EXTRA_CMDLINE="console=ttyS0", or the console stays silent and every step times out.
 #
 # Usage: check-boot.sh
-# Environment: MYOSC_VM_IMAGE (default: the newest image in out/), MYOSC_SSH_PORT
+# Environment: MYOSC_VM_IMAGE (default: VARIANT and MYOSC_VERSION), MYOSC_SSH_PORT
 
 # The single-quoted commands below are run by the shell of the VM, not by this one.
 # shellcheck disable=SC2016
 
 set -euo pipefail
+umask 077
 
 cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/.."
 
 readonly VM_NAME=check-boot
-readonly SOCKET=$PWD/out/$VM_NAME.serial
+# Keep AF_UNIX paths below the kernel limit even in deeply nested worktrees.
+readonly SOCKET=out/$VM_NAME.serial
 readonly TRIAL_VARIABLE=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 readonly TEST_USER=checkadmin
 readonly TEST_PASSWORD=check-boot-only
@@ -67,7 +69,7 @@ reboot_guest() {
 
 check_healthy_boot() {
     guest "the health check passes" "/usr/libexec/myosc/health-check"
-    guest "a boot on trial was marked as good" "[ ! -e $TRIAL_VARIABLE ] || systemctl is-active --quiet boot-complete.target"
+    guest "any counted boot finished blessing" "[ ! -e $TRIAL_VARIABLE ] || systemctl is-active --quiet systemd-bless-boot.service"
     guest "no unit failed" 'failed=$(systemctl --failed --no-legend --plain); echo "$failed"; [ -z "$failed" ]'
     guest "SELinux enforces and denied nothing" '[ "$(getenforce)" = Enforcing ] && ! journalctl --boot --grep "avc: +denied" --quiet --lines=20'
     guest "/efi is the boot partition" "/usr/libexec/myosc/esp-check"

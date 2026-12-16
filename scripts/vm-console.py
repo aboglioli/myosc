@@ -11,7 +11,7 @@ Usage: vm-console.py <socket> wait-login [timeout]          wait until the login
                                                             A reply of the form \\N types group N of the match.
 Environment: MYOSC_ROOT_PASSWORD (default: myosc)
 
-Everything read from the console is appended to <socket>.log.
+Only noninteractive actions are logged. Answer sessions may contain recovery material.
 """
 
 import os
@@ -25,10 +25,10 @@ MARKER = "myosc-console-status="
 
 
 class Console:
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, *, sensitive: bool) -> None:
         self.connection = socket.socket(socket.AF_UNIX)
         self.connection.connect(path)
-        self.log = open(path + ".log", "ab")
+        self.log = None if sensitive else open(path + ".log", "ab")
         self.buffer = ""
 
     def send(self, text: str) -> None:
@@ -51,8 +51,9 @@ class Console:
                 continue
             if not data:
                 raise ConnectionError("the VM closed its console")
-            self.log.write(data)
-            self.log.flush()
+            if self.log:
+                self.log.write(data)
+                self.log.flush()
             self.buffer += data.decode(errors="replace")
 
     def log_in(self, timeout: float) -> None:
@@ -72,17 +73,19 @@ class Console:
         answers = answers or []
         for pattern, reply in zip(answers[::2], answers[1::2]):
             match = self.read_until(pattern, timeout)
-            sys.stdout.write(match.group(0) + "\n")
+            # A match may include credentials; never echo it to the caller.
             self.send(match.expand(reply) + "\n")
         match = self.read_until(r"(?s)(.*?)" + MARKER + r"(\d+)\r?\n", timeout)
         output = re.sub(r"\x1b\][^\x1b\x07]*(\x1b\\|\x07)", "", match.group(1))
-        sys.stdout.write(output.replace("\r\n", "\n"))
+        if self.log:
+            sys.stdout.write(output.replace("\r\n", "\n"))
         return int(match.group(2))
 
 
 def main() -> int:
     path, action = sys.argv[1], sys.argv[2]
-    console = Console(path)
+    os.umask(0o077)
+    console = Console(path, sensitive=action == "answer")
     if action == "wait-login":
         console.send("\n")
         match = console.read_until(r"login: |emergency mode", float(sys.argv[3]) if len(sys.argv) > 3 else 600)
