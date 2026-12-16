@@ -62,7 +62,7 @@ install-to-disk.sh   writes an image to a disk after verifying it
 plan-partitions.sh   previews first-boot partitioning for a disk size
 justfile             developer recipes (build, stage, vm, install, check)
 scripts/             build steps; each documents its inputs, environment and usage at the top
-scripts/lib/         sourced libraries: features, image identity, kernel version, overlay, signing keys, build profile, version
+scripts/lib/         sourced libraries, one subject each (see "Writing scripts" for who owns which rule)
 config/image.conf    image identity: name, architecture, Fedora release, release URL, DEFAULT_VARIANT
 config/variants/     named roles: the feature list of each (workstation, legacy-nvidia)
 config/features/     one directory per capability; `base` is always included
@@ -145,6 +145,111 @@ placeholder means adding it to `apply-overlay.sh` and to `KNOWN_PLACEHOLDERS` in
   `EROFS_ZSTD_LEVEL`, `INITRD_ZSTD_LEVEL`, `RELEASE_ZSTD_LEVEL` (1 to 22). `BUILD_MODE=dev` is faster still.
 - The build needs `--security-opt label=disable` (set by `build.sh`): with SELinux active inside the build container,
   package scriptlets cannot create users once the policy is in the new root.
+
+## Writing scripts
+
+A script here is read far more often than it is written, usually by someone who has not seen it for months and has
+to decide whether a change is safe. Write for that reader. These rules apply to every script you add or touch; do
+not reformat a script you are not otherwise changing.
+
+### Shape of a file
+
+1. Header comment: what the script does and why, `Usage:`, every environment variable it reads.
+2. `set -euo pipefail` and `shopt -s inherit_errexit`.
+3. Libraries, each sourced relative to the script (`$(dirname "${BASH_SOURCE[0]}")`), with a `# shellcheck source=` hint.
+4. Constants and inputs, `readonly`, resolved **once**. Functions below read these, never the environment again.
+5. `main`, first, reading like a recipe: one line per step, in the order things happen. Someone who reads only
+   `main` must see what is checked, what is changed and where the point of no return is.
+6. The steps, in the order `main` calls them; small helpers after the step that uses them.
+7. The invocation, last: `main "$@"`.
+
+A script with distinct phases names them in `main` and in section comments (`stage-release.sh`: verify the build,
+stage, verify the release; `install-to-disk.sh`: choose, check, confirm, write and verify). Keep checking and
+changing in different functions: a function that verifies must not write, and the function that writes should do
+little else.
+
+### Names
+
+The verb says what a function does, so a call can be judged without opening it:
+
+| Prefix | Meaning |
+|---|---|
+| `read_`, `find_` | returns a value on stdout; changes nothing |
+| `is_`, `has_` | a yes/no question; status only, no output, no message |
+| `require_` | a precondition on input or on the system; ends the script when it does not hold |
+| `verify_` | proves that things belong together or that a result is what was intended; ends the script otherwise |
+| `select_`, `create_`, `write_`, `stage_`, `remove_` | changes something, and says what |
+| `wait_for_` | waits a bounded time |
+
+Variables carry their unit when they have one (`image_bytes`, `timeout_seconds`). No abbreviations a newcomer has to
+guess. Do not wrap a single obvious command in a function only to give it a name.
+
+### Failures
+
+- `scripts/lib/console.sh` has two functions and they are not interchangeable. **`fatal`** prints and exits: use it
+  in executables. **`error`** prints and returns 1: use it in libraries and write `error "..."; return 1`, because a
+  library that exits takes its caller down, and inside `$(...)` an exit only ends the substitution.
+- A failure must stop the step, not just be printed. Never rely on `set -e` inside a function that may be called
+  from `if`, `!`, `&&` or `||`: there it is off. Where a function's result decides something, test it explicitly.
+- Assign, then use: `value=$(command)` on its own line. `local value=$(command)` and `printf '%s' "$(command)"`
+  hide the command's failure, and the script continues with an empty value.
+- "Could not find out" is never "no". A check that cannot run fails. When a decision authorizes a change, read the
+  state into a variable, and decide with a `case` that names every expected state and refuses the rest.
+- Write `if`, not `A && B || C`. Messages go to stderr, values to stdout; never mix a prompt with output a caller
+  parses. Keep the wording of a message that a test or an operator relies on.
+- One owner for cleanup: the entry point sets the `trap`, and it removes only what the script itself created.
+
+### State
+
+Pass values as arguments. A script-wide variable is acceptable for the one thing the whole script is about (the
+files of the image being installed, the private directory being cleaned up); declare it at the top with a comment
+that says who sets it and who reads it. No dynamic scoping: a function reads its arguments and the `readonly`
+inputs, not the locals of its caller.
+
+### Sharing code
+
+- Share a **rule**, not a line. Something belongs in a library when two scripts must agree on it or the system
+  breaks (how an artifact is named, how a version is validated, what a certificate's fingerprint is). Two similar
+  pipelines with different contracts stay separate.
+- A library has one subject, named by its file (`fingerprint.sh`, `version.sh`). No `common`, `utils` or `helpers`.
+  Sourcing it defines functions and constants; it does not change options, directory, traps or umask, and it does
+  not exit. A library that needs configuration says so at the top (`image-identity.sh` reads `IMAGE_CONFIG`).
+- A producer and the check of its product stay independent. `stage-release.sh` and the installer each have their
+  own code for the sequence of image parts, and tests compute expected values with other tools than the code under
+  test. Sharing would let one mistake approve itself.
+- Trees do not share files: `scripts/lib` exists only on the build host and in the build container, the initrd has
+  only bash builtins, and the shipped commands in `libexec` see neither. The shipped commands still define their own
+  `die`, which exits; do not copy that name into `scripts/`.
+- Prefer what the platform provides over code: a tmpfiles.d line, a unit option, `--json` output of a tool read
+  with `jq` where `jq` exists. Do not add a dependency to save a few lines.
+
+| Rule | Owner | Used by |
+|---|---|---|
+| Reporting a failure | `lib/console.sh` | every script and library under `scripts/`, `build.sh`, `vm.sh`, the installer |
+| Fingerprint of a certificate, digest of a public key, comparing a pin | `lib/fingerprint.sh` | `sign-root-hash.sh`, `stage-release.sh`, `restore-keys.sh`, `write-build-manifest.sh` |
+| Image name, variant, artifact names, selecting a local build | `lib/image-identity.sh` | `build.sh`, `vm.sh`, the installer, `plan-partitions.sh`, `stage-release.sh`, the build steps |
+| Version format | `lib/version.sh` | `build.sh`, the release scripts |
+| Compression levels | `lib/build-profile.sh` | the build steps, `stage-release.sh` |
+| State of a GitHub release | `lib/github-release.sh` | `draft-release.sh`, `upload-release.sh`, `publish-release.sh` |
+
+`KEYS_IDENTITY` in `build.sh` is deliberately not a fingerprint from the library: it is a cache key over all public
+key material, compared with nothing.
+
+### Commands that destroy or publish
+
+One visible path leads to the irreversible step: choose and authenticate the input, check the target, show what
+will happen, ask, **check the target again**, act, then prove the result. No option skips the question, and no
+branch falls back to a weaker check. What was verified is what is used: verify a private copy and work from that
+copy, or the file can change between the check and the use. A release directory is filled only after everything
+in it was verified.
+
+### Testing a script
+
+A script whose `main` has effects ends with `if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi`. A test can
+then source it and replace only the system boundary (`sudo`, `lsblk`, the block-device test) with functions, so
+every check and message under test is the real one. Run the sourced script in its own `bash` process, not in a
+function called from `if`, or `set -e` is off and the test proves nothing. Never test by cutting lines out of a
+script, and never add a switch to a script that turns a check off.
 
 ## Runtime layout and invariants
 
@@ -268,15 +373,18 @@ with `set positional-arguments`. Rules:
   repository settings only the owner can set; the workflow's own check that a tag is on `main` is the fallback.
 - GitHub release assets are limited to 2000 MiB each: `stage-release.sh` splits the disk image into `.partNN` files
   of `PART_SIZE`. The installer joins them. If a root approaches the limit, raise compression before splitting more.
-- `stage-release.sh` requires an empty or new release directory, checks required artifacts, and finishes with
-  `verify_release` (checksums, `zstd --test`, size limit). Keep it that strict.
+- `stage-release.sh` requires an empty or new release directory, verifies the build, stages into a private
+  directory next to the release directory, and runs `verify_release` (checksums, `zstd --test`, parts, size limit)
+  there. The release directory receives the files only afterwards, so a refused release leaves nothing to upload.
+  Keep it that strict.
 
 ## Tests
 
 `tests/*.test.sh` each end with `<name>: ok`. They run real scripts against temporary directories, loopback files,
 and stubs only for tools that need privileges or hardware (`rpm`, `getent`, `passwd`, `nmcli`). Examples worth copying:
 `data-seal` against a loopback LUKS file through a pty, `semodule` against a throwaway chroot, mount logic under
-`unshare -m`. Add or extend a test with every behaviour change. Test names read like sentences. Shared helpers do not
+`unshare -m`, the installer run to the end against a file with only `sudo` and `lsblk` replaced. Add or extend a
+test with every behaviour change. Test names read like sentences. Shared helpers do not
 live in helper files; keep them in the test that uses them.
 
 What no test here covers (needs a build or hardware): blessing under enforcing SELinux, TPM-only boot after
