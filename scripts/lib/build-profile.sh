@@ -15,7 +15,10 @@ build_profile_value() {
     case $BUILD_MODE in
         release) echo "$release_value" ;;
         dev) echo "$dev_value" ;;
-        *) die "Unknown BUILD_MODE '$BUILD_MODE' (release or dev)" ;;
+        *)
+            error "Unknown BUILD_MODE '$BUILD_MODE' (release or dev)"
+            return 1
+            ;;
     esac
 }
 
@@ -23,7 +26,10 @@ build_profile_value() {
 zstd_level() {
     local override=$1 level
     level=${override:-$(build_profile_value "$2" "$3")} || return 1
-    [[ $level =~ ^[0-9]+$ ]] && [ "$level" -ge 1 ] && [ "$level" -le 22 ] || die "Invalid zstd level '$level' (1 to 22)" || return 1
+    if ! [[ $level =~ ^[0-9]+$ ]] || [ "$level" -lt 1 ] || [ "$level" -gt 22 ]; then
+        error "Invalid zstd level '$level' (1 to 22)"
+        return 1
+    fi
     echo "$level"
 }
 

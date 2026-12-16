@@ -5,6 +5,7 @@
 # Usage: draft-release.sh <tag>
 
 set -euo pipefail
+shopt -s inherit_errexit
 
 LIB_DIR=$(dirname "$(realpath "${BASH_SOURCE[0]}")")/lib
 
@@ -19,7 +20,7 @@ main() {
     state=$(release_state "$tag")
     case $state in
         draft) echo "Release $tag is already a draft" ;;
-        published) die "Release $tag is already published: cut a new version instead" ;;
+        published) fatal "Release $tag is already published: cut a new version instead" ;;
         missing)
             if is_prerelease_version "$tag"; then prerelease=true; fi
             gh release create "$tag" --title "$tag" --notes "" --draft --prerelease="$prerelease"

@@ -51,9 +51,9 @@ sign_module() {
 verify_module() {
     local module=$1 kernel_version=$2 signer_name=$3 vermagic signer
     vermagic=$(modinfo --field=vermagic "$module")
-    [[ $vermagic == "$kernel_version "* ]] || die "$module is built for '${vermagic%% *}', not for $kernel_version" || return 1
+    [[ $vermagic == "$kernel_version "* ]] || fatal "$module is built for '${vermagic%% *}', not for $kernel_version"
     signer=$(modinfo --field=signer "$module")
-    [ "$signer" = "$signer_name" ] || die "$module is signed by '$signer', not by '$signer_name'" || return 1
+    [ "$signer" = "$signer_name" ] || fatal "$module is signed by '$signer', not by '$signer_name'"
 }
 
 signer_common_name() {

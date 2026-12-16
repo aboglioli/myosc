@@ -12,6 +12,9 @@ readonly PCR_KEY=${PCR_KEY:-/run/secrets/pcr.key}
 require_signing_files() {
     local file
     for file in "$@"; do
-        [ -r "$file" ] || die "Missing signing file: $file"
+        if [ ! -r "$file" ]; then
+            error "Missing signing file: $file"
+            return 1
+        fi
     done
 }

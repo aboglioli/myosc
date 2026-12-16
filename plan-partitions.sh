@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Shows how first boot would partition a disk of a given size, using the definitions in config/partitions.
-# It runs systemd-repart in dry-run mode on a resized copy of the newest image, so the table is what
-# a real first boot decides. Use it to tune the slot sizes and weights.
+# It runs systemd-repart in dry-run mode on a resized copy of an image, so the table is what a real first
+# boot decides. Use it to tune the slot sizes and weights.
 #
 # Usage: plan-partitions.sh <disk-size> [image]
 #   plan-partitions.sh 128G
+#   image   default: the local build selected by VARIANT and MYOSC_VERSION, as vm.sh and the installer do
 
 set -euo pipefail
+shopt -s inherit_errexit
 
 cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 
@@ -18,10 +20,6 @@ WORKDIR=$(mktemp -d)
 readonly WORKDIR
 trap 'rm -rf "$WORKDIR"' EXIT
 
-newest_image() {
-    find out -name "${IMAGE_NAME}-*_*.raw" -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2
-}
-
 definitions_with_local_key() {
     mkdir -p "$WORKDIR/definitions"
     for definition in config/partitions/*.conf; do
@@ -30,8 +28,8 @@ definitions_with_local_key() {
 }
 
 main() {
-    local disk_size=${1:?usage: plan-partitions.sh <disk-size> [image]}
-    local image=${2:-$(newest_image)}
+    local disk_size=${1:?usage: plan-partitions.sh <disk-size> [image]} image=${2:-}
+    [ -n "$image" ] || image=$(local_build_image out/builds)
 
     cp --sparse=always "$image" "$WORKDIR/disk.raw"
     definitions_with_local_key

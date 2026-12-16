@@ -8,6 +8,7 @@
 # Environment: MANIFEST_KEY (see sign-manifest.sh)
 
 set -euo pipefail
+shopt -s inherit_errexit
 
 SCRIPT_DIR=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 LIB_DIR=$SCRIPT_DIR/lib
@@ -23,7 +24,7 @@ require_exact_files() {
     listed=$(cut --delimiter=' ' --fields=3 "$manifest")
     uploaded=$(cut --delimiter=' ' --fields=3 <<< "$assets" | grep --invert-match '^SHA256SUMS' || true)
     [ "$listed" = "$uploaded" ] \
-        || die "Release $tag does not hold exactly the files of the manifest:"$'\n'"$(diff <(echo "$listed") <(echo "$uploaded") || true)"
+        || fatal "Release $tag does not hold exactly the files of the manifest:"$'\n'"$(diff <(echo "$listed") <(echo "$uploaded") || true)"
     require_uploaded "$tag" "$manifest"
 }
 
@@ -42,7 +43,7 @@ remove_variant_manifests() {
 newest_stable_release() {
     local tags
     tags=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName') \
-        || die "Cannot list the releases" || return 1
+        || fatal "Cannot list the releases"
     sort --version-sort <<< "$tags" | tail -n 1
 }
 
@@ -50,7 +51,7 @@ main() {
     local tag=${1:?usage: publish-release.sh <tag> <workdir> <variant>...} workdir=${2:?} variant newest
     local -a manifests=()
     shift 2
-    [ "$#" -gt 0 ] || die "No variants to publish"
+    [ "$#" -gt 0 ] || fatal "No variants to publish"
     validate_version "$tag"
     require_draft "$tag"
     mkdir -p "$workdir"

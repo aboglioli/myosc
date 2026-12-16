@@ -21,6 +21,7 @@
 # Build the image with EXTRA_CMDLINE="console=ttyS0" to see the boot on the serial console.
 
 set -euo pipefail
+shopt -s inherit_errexit
 
 cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 
@@ -54,31 +55,27 @@ start_tpm() {
         --terminate --daemon
 }
 
-firmware_arguments() {
-    if [ "${MYOSC_SECURE_BOOT:-yes}" = yes ]; then
-        echo "-machine q35,smm=on,accel=kvm -global driver=cfi.pflash01,property=secure,value=on"
-        echo "-drive if=pflash,format=qcow2,readonly=on,file=$FIRMWARE_DIR/OVMF_CODE_4M.secboot.qcow2"
-    else
-        echo "-machine q35,accel=kvm"
-        echo "-drive if=pflash,format=qcow2,readonly=on,file=$FIRMWARE_DIR/OVMF_CODE_4M.qcow2"
-    fi
-}
-
 main() {
-    local root_password_hash
+    local root_password_hash qemu
     root_password_hash=$(openssl passwd -6 "${MYOSC_ROOT_PASSWORD:-$IMAGE_NAME}")
+    qemu=$(architecture_field qemu_system)
     prepare_disk "${1:-}"
-
     start_tpm
-    local -a firmware
-    mapfile -t firmware < <(firmware_arguments | xargs -n1)
+
+    local -a firmware=(-machine 'q35,accel=kvm' -drive "if=pflash,format=qcow2,readonly=on,file=$FIRMWARE_DIR/OVMF_CODE_4M.qcow2")
+    if [ "${MYOSC_SECURE_BOOT:-yes}" = yes ]; then
+        firmware=(
+            -machine 'q35,smm=on,accel=kvm' -global 'driver=cfi.pflash01,property=secure,value=on'
+            -drive "if=pflash,format=qcow2,readonly=on,file=$FIRMWARE_DIR/OVMF_CODE_4M.secboot.qcow2"
+        )
+    fi
 
     local -a console=(-nographic)
     if [ -n "${MYOSC_SERIAL_SOCKET:-}" ]; then
         console=(-display none -monitor none -serial "unix:$MYOSC_SERIAL_SOCKET,server=on,wait=off" -daemonize -pidfile "$OUTPUT_DIR/$VM_NAME.pid")
     fi
 
-    exec "$(architecture_field qemu_system)" \
+    exec "$qemu" \
         "${firmware[@]}" -cpu host -m 4096 -smp 4 \
         -drive "if=pflash,format=qcow2,file=$FIRMWARE_VARIABLES" \
         -chardev "socket,id=tpm,path=$TPM_DIR/socket" -tpmdev emulator,id=tpm0,chardev=tpm \

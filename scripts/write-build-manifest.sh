@@ -7,6 +7,7 @@
 # Environment: VERSION, VARIANT, FEATURES, GIT_REVISION, BASE_IMAGE_DIGEST, SOURCE_DATE_EPOCH
 
 set -euo pipefail
+shopt -s inherit_errexit
 
 LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
 
@@ -14,6 +15,8 @@ LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
 source "$LIB_DIR/image-identity.sh"
 # shellcheck source=lib/kernel-version.sh
 source "$LIB_DIR/kernel-version.sh"
+# shellcheck source=lib/fingerprint.sh
+source "$LIB_DIR/fingerprint.sh"
 
 readonly VERSION=${VERSION:?set VERSION}
 readonly FEATURES=${FEATURES:-}
@@ -32,10 +35,11 @@ json_array() {
 }
 
 json_object_of_files() {
-    local separator='' file
+    local separator='' file digest
     printf '{'
     for file in "$@"; do
-        printf '%s"%s": "%s"' "$separator" "$(basename "$file")" "$(sha256_of "$file")"
+        digest=$(sha256_of "$file")
+        printf '%s"%s": "%s"' "$separator" "${file##*/}" "$digest"
         separator=', '
     done
     printf '}'
@@ -43,30 +47,46 @@ json_object_of_files() {
 
 sha256_of() {
     local file=$1
-    [ -f "$file" ] && sha256sum "$file" | cut -d' ' -f1 || echo none
+    local digest
+    if [ ! -f "$file" ]; then
+        echo none
+        return
+    fi
+    digest=$(sha256sum "$file")
+    echo "${digest%% *}"
 }
 
 main() {
     local root=$1 esp=$2 output=$3
-    local root_hash
-    root_hash=$(< /sealed-root/root.hash)
+    local root_hash kernel certificate keyring features_json repositories packages
     local -a features
     read -ra features <<< "$FEATURES"
+
+    # Every value is computed before the document is written, so a value that cannot be read stops the build.
+    root_hash=$(< /sealed-root/root.hash)
+    kernel=$(installed_kernel_version "$root")
+    certificate=$(certificate_sha256 der "$esp/keys/boot.der") || fatal "Cannot read the fingerprint of $esp/keys/boot.der"
+    certificate=$(colon_separated_sha256 "$certificate")
+    keyring=$(sha256_of "$root/usr/lib/systemd/import-pubring.pgp")
+    features_json=$(printf '%s\n' base "${features[@]}" | json_array)
+    repositories=$(json_object_of_files /etc/yum.repos.d/*.repo)
+    packages=$(rpm --root "$root" --query --all --queryformat '%{NEVRA}\n' | sort | json_array)
+
     {
         printf '{\n'
         printf '  "image": "%s", "variant": "%s", "version": "%s", "architecture": "%s",\n' "$IMAGE_NAME" "$VARIANT" "$VERSION" "$IMAGE_ARCH"
         printf '  "git_revision": "%s", "source_date_epoch": %s,\n' "$GIT_REVISION" "${SOURCE_DATE_EPOCH:-0}"
         printf '  "fedora_release": "%s", "base_image_digest": "%s",\n' "$FEDORA_RELEASE" "$BASE_IMAGE_DIGEST"
         printf '  "root_hash": "%s",\n' "$root_hash"
-        printf '  "features": %s,\n' "$(printf '%s\n' base "${features[@]}" | json_array)"
-        printf '  "kernel": "%s",\n' "$(installed_kernel_version "$root")"
-        printf '  "boot_certificate_sha256": "%s",\n' "$(openssl x509 -inform der -in "$esp/keys/boot.der" -noout -fingerprint -sha256 | cut -d= -f2)"
-        printf '  "manifest_keyring_sha256": "%s",\n' "$(sha256_of "$root/usr/lib/systemd/import-pubring.pgp")"
-        printf '  "repositories": %s,\n' "$(json_object_of_files /etc/yum.repos.d/*.repo)"
-        printf '  "packages": %s\n' "$(rpm --root "$root" --query --all --queryformat '%{NEVRA}\n' | sort | json_array)"
+        printf '  "features": %s,\n' "$features_json"
+        printf '  "kernel": "%s",\n' "$kernel"
+        printf '  "boot_certificate_sha256": "%s",\n' "$certificate"
+        printf '  "manifest_keyring_sha256": "%s",\n' "$keyring"
+        printf '  "repositories": %s,\n' "$repositories"
+        printf '  "packages": %s\n' "$packages"
         printf '}\n'
     } > "$output"
-    python3 -I -m json.tool "$output" > /dev/null || die "$output is not valid JSON"
+    python3 -I -m json.tool "$output" > /dev/null || fatal "$output is not valid JSON"
 }
 
 main "$@"

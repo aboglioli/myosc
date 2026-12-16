@@ -6,6 +6,7 @@
 # Usage: merge-manifests.sh <manifest>...      prints the merged manifest, sorted by file name
 
 set -euo pipefail
+shopt -s inherit_errexit
 
 # shellcheck source=lib/console.sh
 source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/lib/console.sh"
@@ -13,13 +14,13 @@ source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/lib/console.sh"
 main() {
     local manifest line digest name
     local -A digest_by_name=()
-    [ "$#" -gt 0 ] || die "usage: merge-manifests.sh <manifest>..."
+    [ "$#" -gt 0 ] || fatal "usage: merge-manifests.sh <manifest>..."
     for manifest in "$@"; do
-        [ -s "$manifest" ] || die "$manifest is missing or empty"
+        [ -s "$manifest" ] || fatal "$manifest is missing or empty"
         while IFS= read -r line; do
-            [[ $line =~ ^([0-9a-f]{64})\ \ ([A-Za-z0-9._-]+)$ ]] || die "$manifest: not a checksum line: $line"
+            [[ $line =~ ^([0-9a-f]{64})\ \ ([A-Za-z0-9._-]+)$ ]] || fatal "$manifest: not a checksum line: $line"
             digest=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]}
-            [ "${digest_by_name[$name]:-$digest}" = "$digest" ] || die "The variants disagree about $name"
+            [ "${digest_by_name[$name]:-$digest}" = "$digest" ] || fatal "The variants disagree about $name"
             digest_by_name[$name]=$digest
         done < "$manifest"
     done

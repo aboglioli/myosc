@@ -21,14 +21,21 @@
 #   EXTRA_CMDLINE       kernel arguments appended to the UKI command line, e.g. "console=ttyS0"
 
 set -euo pipefail
+shopt -s inherit_errexit
 
 cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 
-IMAGE_CONFIG=$PWD/config/image.conf
+# A feature list of your own is the variant "custom", whatever it holds. It is decided here, before the
+# image identity is loaded, because the variant is part of that identity.
 if [ -n "${FEATURES+set}" ]; then
-    [ -z "${VARIANT:-}" ] || [ "$VARIANT" = custom ] || { echo "FEATURES replaces the features of a variant: unset VARIANT, or build the variant as it is" >&2; exit 1; }
+    if [ -n "${VARIANT:-}" ] && [ "$VARIANT" != custom ]; then
+        echo "FEATURES replaces the features of a variant: unset VARIANT, or build the variant as it is" >&2
+        exit 1
+    fi
     export VARIANT=custom
 fi
+
+IMAGE_CONFIG=$PWD/config/image.conf
 # shellcheck source=scripts/lib/image-identity.sh
 source scripts/lib/image-identity.sh
 FEATURES_DIR=$PWD/config/features
@@ -37,53 +44,83 @@ source scripts/lib/version.sh
 # shellcheck source=scripts/lib/features.sh
 source scripts/lib/features.sh
 
+# Every input of a build, resolved once. The functions below read these and never the environment.
 readonly KEYS_DIR=keys
 readonly VERSION=${MYOSC_VERSION:-$(date -u +%Y.%m.%d).01}
-readonly OUTPUT_DIR=out/builds/$VARIANT/$VERSION
+readonly VARIANT_BUILDS_DIR=out/builds/$VARIANT
+readonly OUTPUT_DIR=$VARIANT_BUILDS_DIR/$VERSION
 readonly SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date -u +%s)}
-if [ "$VARIANT" = custom ]; then
-    readonly FEATURES=${FEATURES:-}
-else
-    FEATURES=$(variant_features "$PWD/config/variants" "$VARIANT") || exit 1
-    readonly FEATURES
+if [ "$VARIANT" != custom ]; then
+    FEATURES=$(variant_features "$PWD/config/variants" "$VARIANT")
 fi
+readonly FEATURES=${FEATURES:-}
 readonly EXTRA_CMDLINE=${EXTRA_CMDLINE:-}
 readonly BUILD_MODE=${BUILD_MODE:-release}
 readonly EROFS_ZSTD_LEVEL=${EROFS_ZSTD_LEVEL:-}
 readonly INITRD_ZSTD_LEVEL=${INITRD_ZSTD_LEVEL:-}
 
-validate_version "$VERSION" || exit 1
+# The directory an image is exported into before it becomes OUTPUT_DIR; removed when the build stops early.
+building_dir=
+
+main() {
+    local command=${1:-}
+    validate_version "$VERSION"
+    case $command in
+        keys) create_keys ;;
+        rootfs | kernel-modules | initrd | sealed-root)
+            create_keys
+            podman_build "$command" --tag "$IMAGE_NAME-$VARIANT-$command"
+            ;;
+        image) build_image ;;
+        *) usage ;;
+    esac
+}
 
 usage() {
     sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
+# A build never replaces another one: the export goes to a private directory and is renamed when complete,
+# so OUTPUT_DIR either does not exist or holds one whole build.
+build_image() {
+    [ ! -e "$OUTPUT_DIR" ] || fatal "$OUTPUT_DIR exists: choose a new MYOSC_VERSION or move the old build"
+    create_keys
+    mkdir -p "$VARIANT_BUILDS_DIR"
+    building_dir=$(mktemp -d "$VARIANT_BUILDS_DIR/.building.XXXXXX")
+    trap 'rm -rf -- "$building_dir"' EXIT
+    podman_build artifacts --output "type=local,dest=$building_dir"
+    mv -T "$building_dir" "$OUTPUT_DIR"
+    echo "Artifacts: $OUTPUT_DIR"
+}
+
 create_boot_key() {
-    [ -f "$KEYS_DIR/boot.key" ] && return
+    [ ! -f "$KEYS_DIR/boot.key" ] || return 0
     openssl req -newkey rsa:4096 -keyout "$KEYS_DIR/boot.key" -out "$KEYS_DIR/boot.crt" \
         -x509 -sha384 -days 1825 -nodes -subj "/CN=$IMAGE_NAME Boot/O=$IMAGE_NAME/OU=Secure Boot signing" \
         -addext "extendedKeyUsage=1.3.6.1.5.5.7.3.3,1.3.6.1.4.1.311.10.3.6"
 }
 
 create_data_key() {
-    [ -f "$KEYS_DIR/data.key" ] && return
+    [ ! -f "$KEYS_DIR/data.key" ] || return 0
     head -c 32 /dev/urandom > "$KEYS_DIR/data.key"
 }
 
 create_pcr_key() {
-    [ -f "$KEYS_DIR/pcr.key" ] && return
+    [ ! -f "$KEYS_DIR/pcr.key" ] || return 0
     openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$KEYS_DIR/pcr.key"
 }
 
 require_existing_keys() {
     local key
-    [ -s config/trust/manifest-keyring.pgp ] || die "config/trust/manifest-keyring.pgp is missing: images could not verify updates (see scripts/generate-manifest-key.sh)" || exit 1
+    [ -s config/trust/manifest-keyring.pgp ] || fatal "config/trust/manifest-keyring.pgp is missing: images could not verify updates (see scripts/generate-manifest-key.sh)"
     for key in boot.key boot.crt pcr.key data.key; do
-        [ -f "$KEYS_DIR/$key" ] || die "$KEYS_DIR/$key is missing and MYOSC_REQUIRE_KEYS forbids creating keys" || exit 1
+        [ -f "$KEYS_DIR/$key" ] || fatal "$KEYS_DIR/$key is missing and MYOSC_REQUIRE_KEYS forbids creating keys"
     done
 }
 
+# create_keys: makes the keys that are missing. A release (MYOSC_REQUIRE_KEYS) must find them all instead:
+# an image signed with new keys would neither boot nor unlock on any installed host.
 create_keys() {
     [ -z "${MYOSC_REQUIRE_KEYS:-}" ] || require_existing_keys
     mkdir -p "$KEYS_DIR"
@@ -109,58 +146,50 @@ keys_identity() {
 # base_image_digest: the digest of the Fedora image the build starts from, recorded in the build manifest.
 base_image_digest() {
     local image=registry.fedoraproject.org/fedora:$FEDORA_RELEASE
-    podman pull --quiet "$image" > /dev/null || die "Cannot pull $image" || return 1
+    podman pull --quiet "$image" > /dev/null || fatal "Cannot pull $image"
     podman image inspect --format '{{.Digest}}' "$image"
 }
 
+# podman_build <stage> <podman-argument>...: builds the Containerfile up to a stage.
 podman_build() {
-    local target=$1 base_digest keys
+    local target=$1 keys base_digest revision
+    local -a feature_names
     shift
-    keys=$(keys_identity) || exit 1
-    # shellcheck disable=SC2086
-    selected_features $FEATURES > /dev/null || exit 1
-    base_digest=$(base_image_digest) || exit 1
-    podman build \
-        --build-arg "BASE_IMAGE_DIGEST=$base_digest" \
-        --build-arg "KEYS_IDENTITY=$keys" \
-        --security-opt label=disable \
-        --build-arg "FEDORA_RELEASE=$FEDORA_RELEASE" \
-        --build-arg "VERSION=$VERSION" \
-        --build-arg "VARIANT=$VARIANT" \
-        --build-arg "GIT_REVISION=${GITHUB_SHA:-$(git rev-parse HEAD 2> /dev/null || echo unknown)}" \
-        --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
-        --build-arg "FEATURES=$FEATURES" \
-        --build-arg "EXTRA_CMDLINE=$EXTRA_CMDLINE" \
-        --build-arg "BUILD_MODE=$BUILD_MODE" \
-        --build-arg "EROFS_ZSTD_LEVEL=$EROFS_ZSTD_LEVEL" \
-        --build-arg "INITRD_ZSTD_LEVEL=$INITRD_ZSTD_LEVEL" \
-        --secret "id=data.key,src=$KEYS_DIR/data.key" \
-        --secret "id=boot.key,src=$KEYS_DIR/boot.key" \
-        --secret "id=boot.crt,src=$KEYS_DIR/boot.crt" \
-        --secret "id=pcr.key,src=$KEYS_DIR/pcr.key" \
-        --target "$target" "$@" .
-}
+    read -ra feature_names <<< "$FEATURES"
+    selected_features "${feature_names[@]}" > /dev/null
+    keys=$(keys_identity)
+    base_digest=$(base_image_digest)
+    revision=${GITHUB_SHA:-$(git rev-parse HEAD 2> /dev/null || echo unknown)}
 
-main() {
-    local command=${1:-}
-    case $command in
-        keys) create_keys ;;
-        rootfs | kernel-modules | initrd | sealed-root)
-            create_keys
-            podman_build "$command" --tag "$IMAGE_NAME-$VARIANT-$command"
-            ;;
-        image)
-            [ ! -e "$OUTPUT_DIR" ] || die "$OUTPUT_DIR exists: choose a new MYOSC_VERSION or move the old build"
-            create_keys
-            mkdir -p "out/builds/$VARIANT"
-            temporary=$(mktemp -d "out/builds/$VARIANT/.building.XXXXXX")
-            trap 'rm -rf -- "$temporary"' EXIT
-            podman_build artifacts --output "type=local,dest=$temporary"
-            mv -T "$temporary" "$OUTPUT_DIR"
-            echo "Artifacts: $OUTPUT_DIR"
-            ;;
-        *) usage ;;
-    esac
+    local -a image_identity=(
+        --build-arg "FEDORA_RELEASE=$FEDORA_RELEASE"
+        --build-arg "VERSION=$VERSION"
+        --build-arg "VARIANT=$VARIANT"
+        --build-arg "FEATURES=$FEATURES"
+        --build-arg "EXTRA_CMDLINE=$EXTRA_CMDLINE"
+    )
+    local -a provenance=(
+        --build-arg "GIT_REVISION=$revision"
+        --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
+        --build-arg "BASE_IMAGE_DIGEST=$base_digest"
+    )
+    local -a compression=(
+        --build-arg "BUILD_MODE=$BUILD_MODE"
+        --build-arg "EROFS_ZSTD_LEVEL=$EROFS_ZSTD_LEVEL"
+        --build-arg "INITRD_ZSTD_LEVEL=$INITRD_ZSTD_LEVEL"
+    )
+    # Secrets are mounted, never copied into a layer. KEYS_IDENTITY stands in for them in the build cache.
+    local -a keys_and_cache=(
+        --build-arg "KEYS_IDENTITY=$keys"
+        --secret "id=data.key,src=$KEYS_DIR/data.key"
+        --secret "id=boot.key,src=$KEYS_DIR/boot.key"
+        --secret "id=boot.crt,src=$KEYS_DIR/boot.crt"
+        --secret "id=pcr.key,src=$KEYS_DIR/pcr.key"
+    )
+    # Package scriptlets cannot create users with SELinux confining the build container.
+    podman build --security-opt label=disable \
+        "${image_identity[@]}" "${provenance[@]}" "${compression[@]}" "${keys_and_cache[@]}" \
+        --target "$target" "$@" .
 }
 
 main "$@"

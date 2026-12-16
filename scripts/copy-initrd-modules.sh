@@ -28,7 +28,7 @@ module_files() {
         [ "$module" != "$entry" ] && optional=true
         if ! dependencies=$(modprobe --set-version="$kver" --dirname="$kernel_root" --show-depends "$module" 2> /dev/null); then
             [ "$optional" = true ] && continue
-            die "Required initrd module '$module' is not in the kernel $kver" || return 1
+            fatal "Required initrd module '$module' is not in the kernel $kver"
         fi
         awk '$1 == "insmod" { print $2 }' <<< "$dependencies"
     done | sort -u
@@ -39,10 +39,8 @@ verify_closure() {
     shift 2
     for entry in "$@"; do
         module=${entry#\?}
-        modprobe --set-version="$kver" --dirname="$initrd_root" --show-depends "$module" > /dev/null 2>&1 \
-            || [ "$module" != "$entry" ] \
-            || die "The initrd cannot load '$module' with its dependencies" \
-            || return 1
+        modprobe --set-version="$kver" --dirname="$initrd_root" --show-depends "$module" > /dev/null 2>&1 && continue
+        [ "$module" != "$entry" ] || fatal "The initrd cannot load '$module' with its dependencies"
     done
 }
 

@@ -22,7 +22,7 @@ needs no build: it lints every script, validates the feature directories and the
 administrator account, sealing the data volume and a second boot that unlocks through the TPM.
 
 Local builds go into `out/builds/<variant>/<version>/`. Choose a new `MYOSC_VERSION` to rebuild without
-replacing an existing image. VM and installer default to the configured variant and require `MYOSC_VERSION`
+replacing an existing image. VM, installer and partition planner default to the configured variant and require `MYOSC_VERSION`
 if it has more than one build. Set `VARIANT=custom` to select a `FEATURES=` build. Only use implicit local
 selection for your own builds; downloaded images require a signed manifest and space for a private copy.
 The installer keeps that copy beside the download. For read-only media, shared downloads or limited space,
@@ -54,7 +54,7 @@ Other ways to shorten a test cycle:
 ```
 Containerfile           the build, one stage per step; it only wires scripts and config together
 build.sh                host: creates the keys, runs podman           (./build.sh image)
-vm.sh                   host: boots the newest image in qemu          (./vm.sh fresh)
+vm.sh                   host: boots the selected image in qemu          (./vm.sh fresh)
 plan-partitions.sh      host: previews the partition layout for a disk size
 scripts/                the build steps; each does one thing and documents its inputs at the top
 scripts/lib/            shell libraries the steps source: features, identity, signing keys, build profile, overlays
