@@ -19,6 +19,7 @@ check_tpm() {
     check_healthy_boot
     check_fresh_volume
     guest "a change in /etc is recorded as local" "echo check-boot > /etc/check-boot && myosc etc-list | grep --quiet --extended-regexp '^local +check-boot$'"
+    guest "the change shows in the comparison with the image" "myosc etc-diff | grep --quiet check-boot"
     check_classic_administrator
     check_homed_administrator
     guest "a disk is refused before the data volume is sealed" "! myosc pool-add /dev/vdb"

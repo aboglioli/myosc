@@ -8,13 +8,7 @@ user-forget name: _root
 
 [group('users')]
 root-lock: _root
-    #!/usr/bin/env bash
-    set -euo pipefail
-    exec 8> /run/lock/myosc-accounts.lock
-    flock 8
-    /usr/libexec/myosc/user-guard can-lock-root
-    passwd -l root
-    echo "root is locked. Administrators use sudo from their own account."
+    @/usr/libexec/myosc/root-lock
 
 [group('users')]
 provision: _root

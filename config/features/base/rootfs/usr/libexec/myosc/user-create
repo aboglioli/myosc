@@ -8,13 +8,14 @@ shopt -s inherit_errexit
 readonly ADMIN_GROUPS=(video render input kvm libvirt)
 readonly USERS_DIR=${USERS_DIR:-/srv/users}
 readonly GRAPHROOT_DIR=${GRAPHROOT_DIR:-/var/lib/containers/users}
-readonly ACCOUNT_LOCK=${ACCOUNT_LOCK:-/run/lock/myosc-accounts.lock}
 readonly SUBUID_FILE=${SUBUID_FILE:-/etc/subuid}
 readonly SUBGID_FILE=${SUBGID_FILE:-/etc/subgid}
 LIBEXEC=$(dirname "$0")
 readonly LIBEXEC
 # shellcheck source=config/features/base/rootfs/usr/libexec/myosc/data-mount.sh
 source "$LIBEXEC/data-mount.sh"
+# shellcheck source=config/features/base/rootfs/usr/libexec/myosc/account-lock.sh
+source "$LIBEXEC/account-lock.sh"
 
 die() { echo "myosc: $*" >&2; exit 1; }
 
@@ -103,8 +104,7 @@ main() {
     "$LIBEXEC/user-guard" name-valid "$name"
     case $role in admin|user) ;; *) die "'$role' is not a role: admin or user" ;; esac
     case $storage in classic|homed) ;; *) die "'$storage' is not classic or homed" ;; esac
-    exec 8> "$ACCOUNT_LOCK"
-    flock 8
+    lock_accounts
     require_unused_name "$name"
     if [ "$role" = admin ]; then groups=$(read_admin_groups); fi
     if [ "$storage" = homed ]; then

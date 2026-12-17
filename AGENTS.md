@@ -244,6 +244,9 @@ inputs, not the locals of its caller.
 | Version format | `lib/version.sh` | `build.sh`, the release scripts |
 | Compression levels | `lib/build-profile.sh` | the build steps, `stage-release.sh` |
 | State of a GitHub release | `release/github-release.sh` | `draft-release.sh`, `upload-release.sh`, `publish-release.sh` |
+| The lock every account change takes | `libexec/myosc/account-lock.sh` (shipped by `base`) | `user-create`, `user-forget`, `root-lock` |
+| The node of the opened data volume | `libexec/myosc/data-mount.sh` (shipped by `base`) | `health-check`, `pool-add`, the account commands |
+| Paths the image and the initrd must agree on (bootstrap key, mapping name) | each tree states its own; `tests/tree-agreement.test.sh` compares them | `data-seal`, `bootstrap-key-state`, `unlock-data`, `unlock-pool-members`, the `Containerfile` |
 | EFI variable paths and the PARTUUID pattern | `libexec/myosc/efi-constants.sh` (shipped by `base`) | the ESP mount generator, `esp-check`, `health-failed`, `security-check`, and `check-boot.sh` on the build host |
 
 `KEYS_IDENTITY` in `build.sh` is deliberately not a fingerprint from the library: it is a cache key over all public
@@ -506,6 +509,7 @@ When a lesson from one applies to the other, port it and say so in the commit.
   stays zero, and sealing cannot be tested.
 - **`esp-check` proves three things:** `/efi` is the partition the firmware booted, that partition is on the disk of
   the running root, and its PARTUUID is unique among attached disks. Every command that writes to the ESP runs it.
+- **A recipe with logic is a script in `libexec` with a test**; the recipe only calls it.
 - **Operator commands that take arguments are scripts in `libexec`, called with `"$@"`.** `scripts/check/check-recipes.sh`
   fails `just check` when a recipe interpolates one of its parameters, and when the shipped recipe files do not parse
   together.

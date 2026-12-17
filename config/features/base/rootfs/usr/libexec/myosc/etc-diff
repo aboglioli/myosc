@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Shows how /etc differs from the image: one file as a unified diff, or the names of everything that differs.
+# Differences are the expected answer, so only a comparison that could not be made fails.
+#
+# Usage: etc-diff [<path>]    (a path below /etc, with or without the /etc/ prefix)
+# Environment: FACTORY_ETC (default /usr/share/factory/etc), ETC (default /etc)
+
+set -uo pipefail
+
+readonly FACTORY_ETC=${FACTORY_ETC:-/usr/share/factory/etc}
+readonly ETC=${ETC:-/etc}
+
+main() {
+    local relative=${1:-} status=0
+    [ "$#" -le 1 ] || { echo 'myosc: usage: etc-diff [<path>]' >&2; exit 1; }
+    relative=${relative#/etc/}
+    if [ -n "$relative" ]; then
+        diff -u "$FACTORY_ETC/$relative" "$ETC/$relative" || status=$?
+    else
+        diff -rq --no-dereference "$FACTORY_ETC" "$ETC" || status=$?
+    fi
+    [ "$status" -le 1 ]
+}
+
+main "$@"
