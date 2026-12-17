@@ -26,7 +26,8 @@ Local builds go into `out/builds/<variant>/<version>/`. Choose a new `MYOSC_VERS
 replacing an existing image. VM, installer and partition planner default to the configured variant and require `MYOSC_VERSION`
 if it has more than one build. Set `VARIANT=custom` to select a `FEATURES=` build. Only use implicit local
 selection for your own builds; downloaded images require a signed manifest and space for a private copy.
-The installer keeps that copy beside the download. For read-only media, shared downloads or limited space,
+All installation modes also need room for a private sparse copy of the decompressed disk, inspected with
+`sfdisk` and `jq` before confirmation. Copies are created beside the input. For read-only media, shared downloads or limited space,
 set `MYOSC_INSTALL_TMPDIR` to a trusted writable directory. The installer refuses paths that let another
 user replace the copy or rename a parent directory during confirmation.
 Release tests need `sbsigntools`, `mtools`, `dosfstools` and binutils with PE support.
@@ -314,7 +315,8 @@ To install from a release, download the `.raw.zst` of your variant, its `SHA256S
 against `config/trust/manifest-keyring.pgp` and the checksum, joins the `.partNN` files the manifest lists, and
 refuses a disk that is mounted, used as swap, held by another device or smaller than both slots and a data
 partition need. It reads the disk back after writing. Without a keyring or a signature it stops; `--unverified`
-skips verification and says so.
+skips signature and checksum verification only. Even in this mode the installer requires an installation GPT
+with an ESP and matching root, verity and signature slots. Standalone update partitions are not install disks.
 
 Protect the repository before the first release, in its settings: require pull requests and the `check` workflow on
 `main`, and add a tag ruleset that lets only the owner create version tags and forbids moving or deleting them.

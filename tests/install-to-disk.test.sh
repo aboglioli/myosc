@@ -14,6 +14,8 @@ chmod 700 "$WORK/home"
 cp install-to-disk.sh "$WORK/repo/"
 cp config/image.conf "$WORK/repo/config/"
 cp --recursive config/partitions "$WORK/repo/config/"
+# Scale only the four build partitions to the GPT fixture; the runtime slots still test capacity.
+sed -i 's/^SizeMinBytes=.*/SizeMinBytes=1M/' "$WORK/repo/config/partitions"/{00,10,11,12}-*.conf
 cp --recursive scripts/lib "$WORK/repo/scripts/"
 INSTALLER=$WORK/repo/install-to-disk.sh
 gpg --homedir "$WORK/home" --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "test manifest" ed25519 sign never
@@ -23,9 +25,15 @@ sign_manifest() {
     rm -f "$WORK/images/SHA256SUMS.gpg"
     gpg --homedir "$WORK/home" --batch --quiet --pinentry-mode loopback --passphrase '' --detach-sign -o "$WORK/images/SHA256SUMS.gpg" "$WORK/images/SHA256SUMS"
 }
-head -c 100000 /dev/urandom > "$WORK/images/demo.raw"
-# The corruption test below must never rewrite the first byte with its original value.
-printf A | dd of="$WORK/images/demo.raw" conv=notrunc status=none
+truncate -s 8M "$WORK/images/demo.raw"
+sfdisk --quiet "$WORK/images/demo.raw" <<'GPT'
+label: gpt
+size=1MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=esp
+size=1MiB, type=41092B05-9FC8-4523-994F-2DEF0408B176, name=root-2026.01.01.01-verity-sig
+size=1MiB, type=2C7357ED-EBD2-46D9-AEC1-23D437EC2BF5, name=root-2026.01.01.01-verity
+type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name=root-2026.01.01.01
+GPT
+head -c 100000 /dev/urandom | dd of="$WORK/images/demo.raw" bs=1M seek=1 conv=notrunc status=none
 zstd --quiet "$WORK/images/demo.raw" -o "$WORK/images/demo.raw.zst"
 
 assert_refused() {
@@ -106,7 +114,7 @@ lsblk() {
         '--noheadings --output MOUNTPOINTS '*) cat "$SIM/mountpoints" ;;
         '--noheadings --list --paths --output NAME '*) echo "$DEVICE" ;;
         '--noheadings --raw --output TYPE '*) cat "$SIM/types" ;;
-        '--nodeps --noheadings --bytes --output SIZE,MODEL,SERIAL,WWN '*) cat "$SIM/identity" ;;
+        '--nodeps --noheadings --bytes --output DISK-SEQ,MAJ:MIN,SIZE,MODEL,SERIAL,WWN '*) cat "$SIM/identity" ;;
         *) echo 'NAME SIZE' ;;
     esac
 }
@@ -114,7 +122,7 @@ lsblk() {
 udevadm() {
     case ${AT_CONFIRMATION:-} in
         replace-download) echo replaced > "$REPLACED_FILE" ;;
-        swap-device) echo 'another disk' > "$SIM/identity" ;;
+        swap-device) echo '2 8:0 999 fixture disk' > "$SIM/identity" ;;
         open-holder) echo crypt >> "$SIM/types" ;;
         mount) echo /mnt > "$SIM/mountpoints" ;;
     esac
@@ -123,7 +131,9 @@ sudo() {
     local command=$1
     shift
     case $command in
-        blockdev) echo "${DEVICE_BYTES:-1099511627776}" ;;
+        blockdev)
+            if [ "$1" = --getss ]; then echo "${SECTOR_BYTES:-512}"; else echo "${DEVICE_BYTES:-1099511627776}"; fi
+            ;;
         dd) [ -z "${FAIL_WRITE:-}" ] && echo written >> "$SIM/writes" && dd "${@/status=progress/status=none}" ;;
         partprobe) [ -z "${CORRUPT_AFTER_WRITE:-}" ] || printf B | dd of="$DEVICE" conv=notrunc status=none ;;
         sfdisk) [ -z "${INVALID_TABLE:-}" ] ;;
@@ -141,7 +151,7 @@ simulate() {
     : > "$DEVICE"
     : > "$SIM/mountpoints"
     echo disk > "$SIM/types"
-    echo 'fixture disk' > "$SIM/identity"
+    echo '1 8:0 999 fixture disk' > "$SIM/identity"
     SIM=$SIM DEVICE=$DEVICE bash "$WORK/repo/simulate" "$@" <<< "${ANSWER-$DEVICE}"
 }
 
@@ -156,6 +166,19 @@ assert_nothing_written() {
 sign_manifest
 cp "$WORK/images/demo.raw.zst" "$WORK/original.zst"
 zstd -dc "$WORK/original.zst" > "$WORK/original.raw"
+
+# A correctly signed partition is still not a disk. Nor is a GPT with mismatched slot labels.
+head -c 16384 /dev/zero | zstd -q > "$WORK/images/demo.verity-sig.raw.zst"
+cp "$WORK/original.raw" "$WORK/images/mismatch.raw"
+sfdisk --part-label "$WORK/images/mismatch.raw" 2 root-2026.01.01.02-verity-sig >/dev/null
+(cd "$WORK/images" && sha256sum demo.raw.zst demo.verity-sig.raw.zst mismatch.raw > SHA256SUMS)
+sign_manifest
+for input in demo.verity-sig.raw.zst mismatch.raw; do
+    assert_refused 'Not an installation disk' simulate "$DEVICE" "$WORK/images/$input"
+    assert_nothing_written
+    assert_refused 'Not an installation disk' simulate --unverified "$DEVICE" "$WORK/images/$input"
+    assert_nothing_written
+done
 
 # A signed image is written from its private copy: replacing the download at the confirmation changes nothing.
 output=$(AT_CONFIRMATION=replace-download REPLACED_FILE=$WORK/images/demo.raw.zst simulate "$DEVICE" "$WORK/images/demo.raw.zst" 2>&1)
@@ -176,9 +199,11 @@ AT_CONFIRMATION=open-holder assert_refused 'active device-mapper or RAID holders
 assert_nothing_written
 AT_CONFIRMATION=mount assert_refused 'has mounted filesystems' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
 assert_nothing_written
-DEVICE_BYTES=99999 assert_refused 'the image needs 100000' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
+SECTOR_BYTES=4096 assert_refused '512-byte logical sectors' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
 assert_nothing_written
-DEVICE_BYTES=100000 assert_refused 'first boot could not create its partitions' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
+DEVICE_BYTES=99999 assert_refused 'the image needs 8388608' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
+assert_nothing_written
+DEVICE_BYTES=8388608 assert_refused 'first boot could not create its partitions' simulate "$DEVICE" "$WORK/images/demo.raw.zst"
 assert_nothing_written
 [ -z "$(find "$WORK/images" -name '.install.*')" ]
 

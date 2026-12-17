@@ -482,6 +482,9 @@ When a lesson from one applies to the other, port it and say so in the commit.
   built on it can never pass on a running host.
 - **`user-create` refuses all existing accounts.** A locked password does not identify an interrupted creation.
   Do not recycle IDs while their `/srv/users` state is present.
+- **A signed partition is not a disk.** Inspect the actual private raw copy before asking to erase, including
+  on unverified installs. Recheck disk sequence, identity, capacity and use after confirmation. Never infer
+  artifact purpose from a compression suffix.
 - **`vm.sh` uses the 4 MB OVMF build.** The 2 MB build has no TPM support: the firmware measures nothing, every PCR
   stays zero, and sealing cannot be tested.
 - **`esp-check` proves three things:** `/efi` is the partition the firmware booted, that partition is on the disk of
