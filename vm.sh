@@ -17,6 +17,7 @@
 #                         scripts/vm-console.py; default: the console is this terminal
 #   MYOSC_SSH_PORT        port on this machine's loopback that reaches the VM's SSH, default: 2222
 #   MYOSC_VM_NAME         name of the VM, default: vm; each name has its own disk, firmware variables and TPM
+#   MYOSC_EXTRA_DISK      raw image file to attach as a second disk, default: none
 #   MYOSC_VM_IMAGE        image to start a fresh VM from, default: VARIANT and MYOSC_VERSION
 #
 # Build the image with EXTRA_CMDLINE="console=ttyS0" to see the boot on the serial console.
@@ -76,6 +77,9 @@ main() {
         tpm=(-chardev "socket,id=tpm,path=$TPM_DIR/socket" -tpmdev 'emulator,id=tpm0,chardev=tpm' -device 'tpm-crb,tpmdev=tpm0')
     fi
 
+    local -a extra_disk=()
+    [ -z "${MYOSC_EXTRA_DISK:-}" ] || extra_disk=(-drive "file=$MYOSC_EXTRA_DISK,format=raw,if=virtio")
+
     local -a console=(-nographic)
     if [ -n "${MYOSC_SERIAL_SOCKET:-}" ]; then
         console=(-display none -monitor none -serial "unix:$MYOSC_SERIAL_SOCKET,server=on,wait=off" -daemonize -pidfile "$OUTPUT_DIR/$VM_NAME.pid")
@@ -86,6 +90,7 @@ main() {
         -drive "if=pflash,format=qcow2,file=$FIRMWARE_VARIABLES" \
         "${tpm[@]}" \
         -drive "file=$DISK,format=raw,if=virtio" \
+        "${extra_disk[@]}" \
         -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:${MYOSC_SSH_PORT:-2222}-:22" -device virtio-net-pci,netdev=net0 \
         -smbios "type=11,value=io.systemd.credential:passwd.hashed-password.root=$root_password_hash" \
         "${console[@]}"

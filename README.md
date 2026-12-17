@@ -20,7 +20,10 @@ VARIANT=legacy-nvidia ./build.sh image                  # build another variant 
 needs no build: it lints every script, validates the feature directories and the recipes, and runs the tests in
 `tests/`. `just check-boot` needs a built image: it boots it in a throwaway VM and checks first boot, the
 administrator account, sealing the data volume and a second boot that unlocks through the TPM, then does the same
-in a VM without a TPM, sealed with a passphrase that the second boot asks for.
+in a VM without a TPM, sealed with a passphrase that the second boot asks for. The first VM also gets an encrypted
+home and a second disk in the data pool. `just check-boot update <newer-version>` tests updates between two local
+builds made with the same keys: a forged and a damaged feed, a power cut, a good update with its rollback, and an
+unhealthy one that falls back. `MYOSC_VERSION` is then the installed version. Build with `EXTRA_CMDLINE=console=ttyS0`.
 
 Local builds go into `out/builds/<variant>/<version>/`. Choose a new `MYOSC_VERSION` to rebuild without
 replacing an existing image. VM, installer and partition planner default to the configured variant and require `MYOSC_VERSION`
@@ -242,7 +245,7 @@ Choose `classic` for services. A classic home becomes available when the data vo
 home is unlocked separately by authentication at login. Enabling linger does not supply that credential,
 and a TPM-sealed data volume does not unlock the home. Use a local password login before relying on keys
 inside the home. The home image starts at one third of available space, capped at 50 GiB. Inspect with
-`homectl inspect <name>`, change the password with `homectl passwd <name>` and resize with `homectl resize`.
+`homectl inspect <name>`, change your own password with `passwd` (it asks for the old one last) and resize with `homectl resize`.
 Keep an independent backup: the data-volume recovery key is **not** a home recovery key.
 
 Existing accounts are refused, even if locked. Inspect partial creation before setting a password or rerunning

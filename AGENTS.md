@@ -408,8 +408,8 @@ and stubs only for tools that need privileges or hardware (`rpm`, `getent`, `pas
 test with every behaviour change. Test names read like sentences. Shared helpers do not
 live in helper files; keep them in the test that uses them.
 
-What no test here covers (needs a build or hardware): blessing under enforcing SELinux, a boot after
-`data-seal` in either mode, the recovery key typed at the boot prompt, the ESP generator at boot, `update` and `rollback` on a real two-version feed, the release workflow on a
+What no `tests/*.test.sh` covers: anything that needs a boot. `scripts/check-boot.sh` covers part of that (see the rules for boot below).
+Nothing covers the recovery key typed at the boot prompt, real firmware, TPMs and GPUs, or the release workflow on a
 runner. Do not claim these work; say they were not exercised.
 
 ## Keeping the repository current
@@ -523,10 +523,17 @@ When a lesson from one applies to the other, port it and say so in the commit.
   cache key; without it a build after a key change reuses layers signed with the old key.
 - **A test that needs a UKI, a verity tree or a signed hash builds a real one** in its own file. There are no shared
   test helpers, and a stub that only looks like the artifact proves nothing about the checks.
+- **An interrupted update blocks the next one until it is vacuumed.** sysupdate gives a slot it is writing another
+  partition type, keeps it after a failure, and refuses to install that version again. `update` runs `vacuum`
+  first, and repart, which no longer recognizes the slot, may exit with 1 in the initrd and in the real root.
 - **Interactive console exchanges are never logged**, even on failures. They include recovery material.
 - **`scripts/check-boot.sh` is the runtime proof** for boot, unlock, `/etc`, health and provisioning changes. State in
   the pull request whether it ran. It boots one VM with a software TPM and one without a TPM, sealed with a
-  passphrase typed at the second boot after a wrong one. It does not cover the recovery key at the boot prompt, an update between two versions, real firmware or real TPMs.
+  passphrase typed at the second boot after a wrong one. The first VM has a homed administrator and a two-disk pool.
+  `check-boot.sh update <newer-version>` is the proof for the update path and needs two builds with the same keys. Only
+  the feed address and the trusted manifest key are the test's, set in the VM's `/etc`; the definitions and the
+  verification are the shipped ones. It does not cover the recovery key at the boot prompt, the GitHub feed, real
+  firmware or real TPMs.
 
 Open decisions that belong to the owner, deliberately not taken here: separate offline PK/KEK keys instead of one
 boot certificate, a TPM-plus-PIN unlock mode, a minimum strength for the sealing passphrase, the group set of an administrator, a variant without
