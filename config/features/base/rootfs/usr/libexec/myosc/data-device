@@ -8,6 +8,8 @@
 set -euo pipefail
 shopt -s inherit_errexit
 
+# shellcheck source=config/features/base/rootfs/usr/libexec/myosc/data-mount.sh
+source "${BASH_SOURCE[0]%/*}/data-mount.sh"
 readonly DATA_MAPPING=${DATA_MAPPING:-data}
 
 die() {
@@ -18,7 +20,7 @@ die() {
 main() {
     local source status device
     source=$(findmnt --noheadings --output SOURCE /var) || die "/var is not mounted"
-    [ "${source%%\[*}" = "/dev/mapper/$DATA_MAPPING" ] || die "/var is on $source, not on the data volume /dev/mapper/$DATA_MAPPING"
+    is_mapping_source "$source" "/dev/mapper/$DATA_MAPPING" || die "/var is on $source, not on the data volume /dev/mapper/$DATA_MAPPING"
     status=$(LC_ALL=C cryptsetup status "$DATA_MAPPING") || die "cannot read the mapping $DATA_MAPPING"
     [[ $status =~ type:\ +LUKS2 ]] || die "the mapping $DATA_MAPPING is not a LUKS2 volume"
     [[ $status =~ device:\ +([^[:space:]]+) ]] || die "cannot find the device behind the mapping $DATA_MAPPING"

@@ -10,7 +10,8 @@
 # Usage: container-user-setup <name> [--linger|--check]
 #   --check    validate the ranges and state directory without changing them
 #   --linger   let the account's services run without a login, as containers started at boot need
-# Environment: TARGET_IDS (default 1000000), SUBUID_FILE, SUBGID_FILE, USERS_DIR (default /srv/users)
+# Environment: TARGET_IDS (default 1000000), SUBUID_FILE, SUBGID_FILE, USERS_DIR (default /srv/users),
+#              GRAPHROOT_DIR (default /var/lib/containers/users), LOCK_FILE (allocation lock)
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -19,6 +20,11 @@ readonly TARGET_IDS=${TARGET_IDS:-1000000}
 readonly SUBUID_FILE=${SUBUID_FILE:-/etc/subuid}
 readonly SUBGID_FILE=${SUBGID_FILE:-/etc/subgid}
 readonly USERS_DIR=${USERS_DIR:-/srv/users}
+readonly GRAPHROOT_DIR=${GRAPHROOT_DIR:-/var/lib/containers/users}
+LIBEXEC=$(dirname "$0")
+readonly LIBEXEC
+# shellcheck source=config/features/base/rootfs/usr/libexec/myosc/data-mount.sh
+source "$LIBEXEC/data-mount.sh"
 readonly FIRST_SUBORDINATE_ID=524288
 readonly LAST_SUBORDINATE_ID=600100000
 readonly LOCK_FILE=${LOCK_FILE:-/run/lock/myosc-container-user-setup.lock}
@@ -72,19 +78,34 @@ grow_subordinate_ids() {
     fi
     [ "$3" != --check ] || die 'insufficient subordinate IDs'
     [ "$((start + TARGET_IDS))" -le "$LAST_SUBORDINATE_ID" ] || die "no room left for more subordinate IDs"
-    usermod "${ranges[@]}" "$name" || die "cannot add subordinate IDs for $name"
+    case $4 in
+        classic) usermod "${ranges[@]}" "$name" || die "cannot add subordinate IDs for $name" ;;
+        homed)
+            # usermod requires an /etc/passwd record. homed has none. Append under the same allocation
+            # lock, never replacing a range; a retry after interruption only fills the remaining gap.
+            if [ "$held_uids" -lt "$TARGET_IDS" ]; then
+                printf '%s:%s:%s\n' "$name" "$start" "$((TARGET_IDS - held_uids))" >> "$SUBUID_FILE"
+            fi
+            if [ "$held_gids" -lt "$TARGET_IDS" ]; then
+                printf '%s:%s:%s\n' "$name" "$start" "$((TARGET_IDS - held_gids))" >> "$SUBGID_FILE"
+            fi
+            ;;
+        *) die 'unknown account storage' ;;
+    esac
+    [ "$(allocated "$SUBUID_FILE" "$name" "$uid")" -ge "$TARGET_IDS" ] || die 'subordinate UID allocation failed'
+    [ "$(allocated "$SUBGID_FILE" "$name" "$uid")" -ge "$TARGET_IDS" ] || die 'subordinate GID allocation failed'
     echo "$name now has $TARGET_IDS subordinate user and group IDs. Running containers see them after: podman system migrate"
 }
 
-# The parent is created by the image as a root-owned directory on /srv. Anything else there could send the
+# Both parents are created by tmpfiles. Unexpected ownership or permissions could send the
 # account's directory somewhere unexpected, so it is refused instead of repaired.
 create_state_directory() {
-    local uid=$1 gid=$2 directory=$USERS_DIR/$1
-    mountpoint --quiet /srv || die "/srv is not mounted: the encrypted data volume is not available"
-    [ "$(findmnt -rn -M /srv -o SOURCE,FSTYPE)" = '/dev/mapper/data[/srv] btrfs' ] || die '/srv is not the expected data subvolume'
-    { [ -d "$USERS_DIR" ] && [ ! -L "$USERS_DIR" ]; } || die "$USERS_DIR is not a directory"
-    [ "$(stat --format=%u "$USERS_DIR")" -eq 0 ] || die "$USERS_DIR is not owned by root"
-    [ "$(stat --format=%a "$USERS_DIR")" = 755 ] || die "$USERS_DIR must have mode 0755"
+    local uid=$1 gid=$2 parent=$4 mount=$5 directory=$4/$1
+    mountpoint --quiet "$mount" || die "$mount is not mounted: the encrypted data volume is not available"
+    is_data_mount "$mount" || die "$mount is not the expected data subvolume"
+    { [ -d "$parent" ] && [ ! -L "$parent" ]; } || die "$parent is not a directory"
+    [ "$(stat --format=%u "$parent")" -eq 0 ] || die "$parent is not owned by root"
+    [ "$(stat --format=%a "$parent")" = 755 ] || die "$parent must have mode 0755"
     if [ -e "$directory" ] || [ -L "$directory" ]; then
         { [ -d "$directory" ] && [ ! -L "$directory" ]; } || die "$directory exists and is not a directory"
         [ "$(stat --format=%u "$directory")" -eq "$uid" ] || die "$directory belongs to another account; it is left alone"
@@ -94,11 +115,11 @@ create_state_directory() {
     [ "$3" != --check ] || die 'missing container state directory'
     install --directory --mode=0700 --owner="$uid" --group="$gid" "$directory"
     ! command -v restorecon > /dev/null || restorecon "$directory"
-    echo "Container state of this account goes to $directory."
+    echo "Prepared $directory; existing Podman storage configuration is unchanged."
 }
 
 main() {
-    local name=${1:-} option=${2:-} entry uid gid
+    local name=${1:-} option=${2:-} entry uid gid storage
     { [ "$#" -ge 1 ] && [ "$#" -le 2 ]; } || die "usage: container-user-setup <name> [--linger|--check]"
     case $option in ''|--linger|--check) ;; *) die "unknown option '$option'" ;; esac
     [[ $name =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "'$name' is not a valid user name"
@@ -106,10 +127,15 @@ main() {
     IFS=: read -r _ _ uid gid _ <<< "$entry"
     { [[ $uid =~ ^[0-9]+$ ]] && [ "$uid" -ge 1000 ]; } || die "$name is not a regular account"
 
+    storage=$("$LIBEXEC/user-guard" storage "$name")
+    if [ "$option" = --linger ] && [ "$storage" != classic ]; then
+        die 'linger cannot unlock an encrypted homed home; use a classic account for boot services'
+    fi
     exec 9> "$LOCK_FILE"
     flock 9
-    grow_subordinate_ids "$name" "$uid" "$option"
-    create_state_directory "$uid" "$gid" "$option"
+    grow_subordinate_ids "$name" "$uid" "$option" "$storage"
+    create_state_directory "$uid" "$gid" "$option" "$USERS_DIR" /srv
+    create_state_directory "$uid" "$gid" "$option" "$GRAPHROOT_DIR" /var
     if [ "$option" = --linger ]; then
         loginctl enable-linger "$name"
         echo "Services of $name start at boot, without a login."

@@ -30,4 +30,29 @@ typed=$(printf '  two words  \n  two words  \n' | bash -c "$reader" bash "$scrip
 [ "$typed" = '  two words  ' ]
 if printf '  two words  \ntwo words\n' | bash -c "$reader" bash "$script" > /dev/null 2>&1; then exit 1; fi
 if printf '   \n   \n' | bash -c "$reader" bash "$script" > /dev/null 2>&1; then exit 1; fi
+# The same device checks run before and after the question. Never call a real disk tool here.
+check_disk() {
+    bash -s "$script" "$@" <<'CHECK'
+source "$1"
+disk_kind=$2 signature=$3
+is_block_device() { return 0; }
+swapon() { :; }
+lsblk() {
+    case $* in
+        *TYPE,RO*) echo "$disk_kind" ;;
+        *MOUNTPOINTS*) : ;;
+        *PATH*) echo /dev/fixture ;;
+        *) exit 1 ;;
+    esac
+}
+wipefs() { echo "$signature"; }
+refuse_if_in_use /dev/fixture
+CHECK
+}
+check_disk 'disk 0' ''
+for kind in 'part 0' 'disk 1' 'loop 0' ''; do
+    if check_disk "$kind" '' 2>/dev/null; then exit 1; fi
+done
+if check_disk 'disk 0' gpt 2>/dev/null; then exit 1; fi
+
 echo 'pool-add: ok'

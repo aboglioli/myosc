@@ -8,7 +8,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 GUARD=$PWD/config/features/base/rootfs/usr/libexec/myosc/user-guard
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-mkdir "$WORK/bin"
+mkdir "$WORK/bin" "$WORK/etc"
+export ROOT=$WORK
+printf '%032d\n' 1 > "$ROOT/etc/machine-id"
 
 stub() {
     printf '#!/usr/bin/env bash\n%s\n' "$2" > "$WORK/bin/$1"
@@ -16,13 +18,20 @@ stub() {
 }
 
 # shellcheck disable=SC2016
-stub getent 'case $1 in
-    group) echo "wheel:x:10:${WHEEL:-}" ;;
+stub getent 'if [ "$1" = -s ]; then shift 2; [ "$2" != jane ] || exit 2; fi
+case $1 in
+    group) [ -z "${FAIL_GROUP:-}" ] || exit 2; echo "wheel:x:10:${WHEEL:-}" ;;
     passwd) shell=/bin/bash; [ "$2" != "${NOLOGIN:-}" ] || shell=/usr/sbin/nologin; echo "$2:x:1000:1000::/home/$2:$shell" ;;
 esac'
 # shellcheck disable=SC2016
 stub passwd 'user=${@: -1}; var=LOCKED_$user; if [ -n "${!var:-}" ]; then echo "$user L"; else echo "$user P"; fi'
-stub chage 'echo "Account expires		: never"'
+# shellcheck disable=SC2016
+stub chage '[ -z "${FAIL_EXPIRY:-}" ] || exit 2; echo "Account expires: never"'
+stub id 'echo wheel'
+# shellcheck disable=SC2016
+stub userdbctl '[ -z "${FAIL_USERDB:-}" ] || exit 1; if [ -n "${EXTRA:-}" ]; then echo "{\"group\":\"wheel\",\"user\":\"jane\"}"; fi'
+# shellcheck disable=SC2016
+stub homectl 'printf "{\"userName\":\"jane\",\"shell\":\"${HOME_SHELL:-/bin/bash}\",\"binding\":{\"%032d\":{\"storage\":\"luks\"}},\"status\":{\"%032d\":{\"state\":\"%s\"}},\"locked\":%s,\"privileged\":{\"hashedPassword\":[\"\$fixture\"]}}\n" 1 1 "${HOME_STATE:-inactive}" "${HOME_LOCKED:-false}"'
 
 run() { PATH="$WORK/bin:$PATH" "$GUARD" "$@" 2> "$WORK/err"; }
 expect_ok() { run "$@" || { echo "FAIL: $* was refused: $(cat "$WORK/err")" >&2; exit 1; }; }
@@ -52,4 +61,14 @@ WHEEL=alice LOCKED_alice=1 SUDO_USER=alice expect_refused can-lock-root
 WHEEL=alice NOLOGIN=alice SUDO_USER=alice expect_refused can-lock-root
 WHEEL='' SUDO_USER=alice expect_refused can-lock-root
 [ "$(WHEEL=alice,bob LOCKED_bob=1 PATH="$WORK/bin:$PATH" "$GUARD" administrators)" = alice ] || { echo "FAIL: administrators" >&2; exit 1; }
+FAIL_GROUP=1 expect_refused can-forget alice
+FAIL_EXPIRY=1 expect_refused can-forget alice
+FAIL_USERDB=1 expect_refused can-forget alice
+WHEEL='' EXTRA=yes SUDO_USER=jane expect_ok can-lock-root
+WHEEL='' EXTRA=yes SUDO_USER=other expect_refused can-forget jane
+WHEEL=alice EXTRA=yes SUDO_USER=other expect_ok can-forget alice
+WHEEL=alice EXTRA=yes HOME_SHELL=/usr/sbin/nologin SUDO_USER=other expect_refused can-forget alice
+WHEEL='' EXTRA=yes HOME_STATE=dirty SUDO_USER=jane expect_ok can-lock-root
+WHEEL=alice EXTRA=yes HOME_STATE=absent SUDO_USER=other expect_refused can-forget alice
+WHEEL=alice EXTRA=yes HOME_LOCKED=true SUDO_USER=other expect_refused can-forget alice
 echo "user-guard: ok"

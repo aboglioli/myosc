@@ -7,6 +7,7 @@
 # Environment: VERSION
 
 set -euo pipefail
+shopt -s inherit_errexit
 
 LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
 
@@ -33,6 +34,19 @@ reset_machine_identity() {
     local root=$1
     chmod 0000 "$root/etc/shadow" "$root/etc/gshadow"
     echo uninitialized > "$root/etc/machine-id"
+}
+
+# Generate PAM and NSS in the image; a profile declaration alone leaves the old PAM stack in place.
+configure_logins() {
+    local root=$1 stack
+    chroot "$root" authselect select local with-systemd-homed --force --nobackup
+    chroot "$root" authselect check
+    for stack in system-auth password-auth; do
+        grep -q 'pam_systemd_home\.so' "$root/etc/authselect/$stack" || fatal "missing homed support in $stack"
+    done
+    test -x "$root/usr/bin/homectl"
+    test -x "$root/usr/bin/userdbctl"
+    test -f "$root/usr/lib64/security/pam_systemd_home.so"
 }
 
 apply_service_presets() {
@@ -89,6 +103,7 @@ main() {
     local root=$1
     stamp_image_version "$root"
     reset_machine_identity "$root"
+    configure_logins "$root"
     apply_service_presets "$root"
     compile_glib_schemas "$root"
     rebuild_module_index "$root"

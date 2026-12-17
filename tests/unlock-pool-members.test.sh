@@ -21,7 +21,8 @@ export PATH=$WORK/bin:$PATH
 cat > "$WORK/bin/lsblk" <<'STUB'
 #!/usr/bin/env bash
 if [[ ${*: -1} == "$MAPPER_DIR"/* ]]; then
-    cat "${*: -1}"
+    [ -s "${*: -1}" ] || exit 1
+    printf 'btrfs %s\n' "$(cat "${*: -1}")"
     exit 0
 fi
 cat "$WORK/lsblk.out"
@@ -41,8 +42,9 @@ STUB
 cat > "$WORK/bin/cryptsetup" <<'STUB'
 #!/usr/bin/env bash
 case $1 in
-    close) rm -f "$MAPPER_DIR/$2" ;;
+    close) [ -z "${FAIL_CLOSE:-}" ] || exit 1; rm -f "$MAPPER_DIR/$2" ;;
     open)
+        [[ $* == *--disable-external-tokens* ]] || exit 1
         entered=$(cat)
         device=${*: -2:1}
         name=${*: -1}
@@ -174,5 +176,29 @@ printf 'secret\n' > "$WORK/answers"
 echo data-1-aaaaaaaa > "$WORK/expected"
 run "a pool with a passphrase member did not assemble"
 [ ! -e "$MAPPER_DIR/data-7-77777777" ] || fail "a foreign disk opened by the passphrase stayed open"
+
+reset
+member sdb1 data-1 aaaaaaaa
+touch "$WORK/key/sdb1"
+: > "$MAPPER_DIR/data"
+: > "$WORK/expected"
+run_fails 'unknown primary filesystem accepted'
+[ ! -e "$MAPPER_DIR/data-1-aaaaaaaa" ]
+printf POOL > "$MAPPER_DIR/data"
+: > "$WORK/content/sdb1"
+run 'unrelated unidentified member blocked a complete pool'
+[ ! -e "$MAPPER_DIR/data-1-aaaaaaaa" ]
+printf FOREIGN > "$WORK/content/sdb1"
+FAIL_CLOSE=yes run_fails 'failure to close a foreign mapping ignored'
+
+reset
+member sdb1 data-1 aaaaaaaa
+member sdc1 data-2 cccccccc
+printf first > "$WORK/pass/sdb1"
+printf second > "$WORK/pass/sdc1"
+printf 'first\nsecond\n' > "$WORK/answers"
+echo 'data-1-aaaaaaaa data-2-cccccccc' > "$WORK/expected"
+PASSPHRASE_ATTEMPTS=1 run 'valid distinct credentials exhausted the retry budget'
+[ "$(asked)" = 2 ]
 
 echo "unlock-pool-members: ok"

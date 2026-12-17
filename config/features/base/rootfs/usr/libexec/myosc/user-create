@@ -1,60 +1,126 @@
 #!/usr/bin/env bash
-# Creates a new account. A locked account is never evidence of interrupted creation.
-#
-# Usage: user-create <name> [admin|user]
-#   admin (default)  an administrator: sudo through the wheel group, plus the groups that give direct access
-#                    to input devices, the GPU and virtual machines where they exist
-#   user             an ordinary account, for a person or a workload, with no extra group. A logged-in
-#                    session still reaches the screen, sound and GPU through the access the login grants.
-
+# Create a classic account or an interactive, separately encrypted LUKS home. Never adopt existing users.
+# Usage: user-create <name> [admin|user] [classic|homed]
+# Environment: USERS_DIR, GRAPHROOT_DIR (UID state parents), ACCOUNT_LOCK (operator serialization),
+#              SUBUID_FILE and SUBGID_FILE (subordinate ID reservations)
 set -euo pipefail
 shopt -s inherit_errexit
-
 readonly ADMIN_GROUPS=(video render input kvm libvirt)
 readonly USERS_DIR=${USERS_DIR:-/srv/users}
+readonly GRAPHROOT_DIR=${GRAPHROOT_DIR:-/var/lib/containers/users}
+readonly ACCOUNT_LOCK=${ACCOUNT_LOCK:-/run/lock/myosc-accounts.lock}
+readonly SUBUID_FILE=${SUBUID_FILE:-/etc/subuid}
+readonly SUBGID_FILE=${SUBGID_FILE:-/etc/subgid}
 LIBEXEC=$(dirname "$0")
 readonly LIBEXEC
+# shellcheck source=config/features/base/rootfs/usr/libexec/myosc/data-mount.sh
+source "$LIBEXEC/data-mount.sh"
 
-die() {
-    echo "myosc: $*" >&2
-    exit 1
+die() { echo "myosc: $*" >&2; exit 1; }
+
+main() {
+    local name=${1:-} role=${2:-admin} storage=${3:-classic} groups='' uid
+    { [ "$#" -ge 1 ] && [ "$#" -le 3 ]; } || die 'usage: user-create <name> [admin|user] [classic|homed]'
+    "$LIBEXEC/user-guard" name-valid "$name"
+    case $role in admin|user) ;; *) die "'$role' is not a role: admin or user" ;; esac
+    case $storage in classic|homed) ;; *) die "'$storage' is not classic or homed" ;; esac
+    exec 8> "$ACCOUNT_LOCK"
+    flock 8
+    require_unused_name "$name"
+    if [ "$role" = admin ]; then groups=$(read_admin_groups); fi
+    if [ "$storage" = homed ]; then
+        uid=$(find_home_uid)
+        create_encrypted_home "$name" "$groups" "$uid"
+        [ "$(id -u "$name")" = "$uid" ] || die 'homed UID does not match the new account'
+    else
+        useradd --create-home ${groups:+--groups "$groups"} "$name"
+        uid=$(id -u "$name")
+        has_state "$uid" && die "$name is still locked: review retained container state for UID $uid before granting access"
+        passwd "$name" || die "$name remains locked; verify its identity and groups before running 'passwd $name'"
+    fi
+    [ ! -x "$LIBEXEC/container-user-setup" ] || "$LIBEXEC/container-user-setup" "$name"
+    echo "$name can log in on the console. SSH takes no passwords; a locked home needs local activation first."
+    [ "$role" != admin ] || echo "Log in as $name and run 'sudo myosc provision' to see what is left to do."
+    [ ! -x "$LIBEXEC/homebrew-setup" ] || echo "To install Homebrew and its tools, log in as $name and run: sudo myosc homebrew"
 }
 
-admin_groups() {
+require_unused_name() {
+    local name=$1 path mount
+    if getent passwd "$name" >/dev/null; then
+        die "$name already exists; refusing to change its password or role"
+    else
+        [ "$?" = 2 ] || die 'cannot query account records'
+    fi
+    # NSS alone cannot distinguish a missing record from an unavailable home service.
+    homectl list --json=short | jq -e --arg name "$name" 'type == "array" and all(.[]; .name != $name)' >/dev/null \
+        || die "cannot exclude an existing homed account for $name"
+    for mount in /home /var /srv; do
+        is_data_mount "$mount" || die "cannot verify $mount"
+    done
+    # homectl remove does not retire /etc/sub{uid,gid} entries. Don't hand them to a new account.
+    awk -F: -v name="$name" '$1 == name { exit 1 }' "$SUBUID_FILE" "$SUBGID_FILE" \
+        || die "cannot exclude retained subordinate IDs for $name; review the reservations before reuse"
+    for path in "/home/$name" "/home/$name.home"; do
+        { [ ! -e "$path" ] && [ ! -L "$path" ]; } || die "refusing existing home state at $path"
+    done
+}
+
+read_admin_groups() {
     local group groups=wheel
+    getent group wheel >/dev/null || die 'cannot find wheel'
     for group in "${ADMIN_GROUPS[@]}"; do
-        ! getent group "$group" > /dev/null || groups+=",$group"
+        if getent group "$group" >/dev/null; then
+            groups+=",$group"
+        else
+            [ "$?" = 2 ] || die "cannot check group $group"
+        fi
     done
     echo "$groups"
 }
 
-main() {
-    local name=${1:-} role=${2:-admin}
-    { [ "$#" -ge 1 ] && [ "$#" -le 2 ]; } || die "usage: user-create <name> [admin|user]"
-    "$LIBEXEC/user-guard" name-valid "$name"
-    case $role in admin | user) ;; *) die "'$role' is not a role: admin or user" ;; esac
+has_state() {
+    local parent
+    for parent in "$USERS_DIR" "$GRAPHROOT_DIR"; do
+        if [ -e "$parent/$1" ] || [ -L "$parent/$1" ]; then return 0; fi
+    done
+    return 1
+}
 
-    if getent passwd "$name" > /dev/null; then
-        die "$name already exists; refusing to change its password or role"
-    else
-        [ "$?" -eq 2 ] || die "cannot query account records"
-    fi
-    if [ "$role" = admin ]; then
-        useradd --create-home --groups "$(admin_groups)" "$name"
-    else
-        useradd --create-home "$name"
-    fi
-    local uid
-    uid=$(id -u "$name")
-    if [ -e "$USERS_DIR/$uid" ] || [ -L "$USERS_DIR/$uid" ]; then
-        die "$name is still locked: review retained container state for UID $uid before granting access"
-    fi
-    passwd "$name" || die "$name remains locked; verify its identity and groups before running 'passwd $name'"
+# homectl creates an immediately usable account. Choose a free UID in systemd's home range before
+# creation, not after a new user may already have gained access to another account's files.
+find_home_uid() {
+    local uid database used
+    for ((uid=60001; uid<=60513; uid++)); do
+        has_state "$uid" && continue
+        used=no
+        for database in passwd group; do
+            if getent "$database" "$uid" >/dev/null; then
+                used=yes
+                break
+            else
+                [ "$?" = 2 ] || die "cannot query $database"
+            fi
+        done
+        if [ "$used" = no ]; then echo "$uid"; return; fi
+    done
+    die 'no unused homed UID and GID available'
+}
 
-    [ ! -x "$LIBEXEC/container-user-setup" ] || "$LIBEXEC/container-user-setup" "$name"
-    echo "$name can log in on the console. Add SSH keys to ~$name/.ssh/authorized_keys: SSH takes no passwords."
-    [ "$role" != admin ] || echo "$name can use sudo. Log in as $name and run 'sudo myosc provision' to see what is left to do."
-    [ ! -x "$LIBEXEC/homebrew-setup" ] || echo "To install Homebrew and its tools, log in as $name and run: sudo myosc homebrew"
+create_encrypted_home() {
+    local name=$1 groups=$2 uid=$3 available size
+    local -a membership=()
+    [ -z "$groups" ] || membership=("--member-of=$groups")
+    authselect check >/dev/null || die 'invalid PAM configuration'
+    grep -q 'pam_systemd_home\.so' /etc/pam.d/system-auth || die 'homed PAM support is missing'
+    available=$(df --block-size=1 --output=avail /home | tail -n1 | tr -d ' ')
+    [[ $available =~ ^[0-9]+$ ]] || die 'cannot determine free space on /home'
+    size=$((available / 3))
+    if (( size > 50 * 1024 ** 3 )); then size=$((50 * 1024 ** 3)); fi
+    # As in myosi, avoid a slow, interruptible filesystem shrink on logout. homectl owns all prompts.
+    homectl create "$name" --uid="$uid" --shell=/bin/bash "${membership[@]}" \
+        --storage=luks --disk-size="$size" --fs-type=btrfs --auto-resize-mode=grow \
+        --luks-discard=yes --luks-offline-discard=no \
+        --luks-extra-mount-options=defcontext=system_u:object_r:user_home_dir_t:s0
 }
 
 main "$@"

@@ -24,6 +24,8 @@ SCRIPT_DIR=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 IMAGE_CONFIG=$SCRIPT_DIR/config/image.conf
 # shellcheck source=scripts/lib/image-identity.sh
 source "$SCRIPT_DIR/scripts/lib/image-identity.sh"
+# shellcheck source=scripts/lib/version.sh
+source "$SCRIPT_DIR/scripts/lib/version.sh"
 
 readonly PARTITION_TABLE_BYTES=$((2 * 1024 * 1024))
 readonly MANIFEST_KEYRING=$SCRIPT_DIR/config/trust/manifest-keyring.pgp
@@ -32,7 +34,7 @@ readonly USAGE='usage: install-to-disk.sh [--unverified] <device> [image]'
 # The files that hold the image, in order. The selection fills it once; every later step (measuring,
 # writing, comparing) reads these files and no other path. For a signed image they are the private copies.
 IMAGE_FILES=()
-# The private directory of a signed image, and its manifest. Empty for the other trust modes.
+# All modes write from a private, inspected disk image. Only downloads have a signed manifest.
 SNAPSHOT=
 SNAPSHOT_MANIFEST=
 
@@ -57,7 +59,10 @@ main() {
 
     # 2. Check the image and the device. Nothing is written yet.
     require_idle_whole_disk "$device"
-    image_bytes=$(measure_image)
+    [ -n "$SNAPSHOT" ] || create_snapshot "${IMAGE_FILES[0]}"
+    create_disk_copy
+    image_bytes=$(stat -c %s "$SNAPSHOT/disk.raw")
+    verify_disk_layout "$SNAPSHOT/disk.raw" "$image_bytes"
     require_capacity "$device" "$image_bytes"
 
     # 3. Ask, then check the device again: the answer can take long, and a disk can be swapped meanwhile.
@@ -65,6 +70,7 @@ main() {
     confirm_erase "$device"
     require_idle_whole_disk "$device"
     require_same_device "$device" "$identity"
+    require_capacity "$device" "$image_bytes"
 
     # 4. Write, then prove the device holds the image and the image is still the verified one.
     write_image "$device"
@@ -242,13 +248,45 @@ image_stream() {
     esac
 }
 
-# measure_image: the size of the raw disk image in bytes. Reading it to the end also proves that a
-# compressed image decompresses completely, before anything is erased.
-measure_image() {
-    local image_bytes
-    image_bytes=$(image_stream | wc -c) || fatal "${IMAGE_FILES[0]} is empty or does not decompress"
-    [ "$image_bytes" -gt 0 ] || fatal "${IMAGE_FILES[0]} is empty or does not decompress"
-    echo "$image_bytes"
+# Inspect and write the same bytes even for local builds. Keep the empty parts of the slots sparse.
+create_disk_copy() {
+    image_stream | dd of="$SNAPSHOT/disk.raw" bs=4M conv=sparse,excl status=none \
+        || fatal "${IMAGE_FILES[0]} is empty or does not decompress, or the private copy failed"
+    [ -s "$SNAPSHOT/disk.raw" ] || fatal "${IMAGE_FILES[0]} is empty or does not decompress"
+}
+
+# The signed manifest also contains individual partition images. Only a complete x86-64 installation
+# disk has these four GPT types and one coherent set of slot A labels. Check before asking to erase.
+verify_disk_layout() {
+    local disk=$1 bytes=$2 table definition minimum label
+    local -a minima=()
+    table=$(sfdisk --json "$disk" 2> "$SNAPSHOT/probe.log") || fatal 'Not an installation disk: no readable GPT'
+    [ ! -s "$SNAPSHOT/probe.log" ] || fatal 'Not an installation disk: damaged or inconsistent partition table'
+    sfdisk --verify "$disk" >/dev/null || fatal 'Not an installation disk: invalid partition table'
+    for definition in 00-esp 10-root-a-verity-sig 11-root-a-verity 12-root-a; do
+        minimum=$(read_minimum_bytes "$SCRIPT_DIR/config/partitions/$definition.conf")
+        minima+=("$minimum")
+    done
+    label=$(jq -er '.partitiontable.partitions[3].name' <<< "$table") || fatal 'Not an installation disk: missing root label'
+    validate_version "${label#root-}" || fatal 'Not an installation disk: invalid root version'
+    jq -e --argjson bytes "$bytes" --arg minima "${minima[*]}" '
+        ($minima | split(" ") | map(tonumber)) as $limits |
+        .partitiontable | . as $gpt | .partitions as $p |
+        .label == "gpt" and .unit == "sectors" and .sectorsize == 512 and
+        ($p | length) == 4 and
+        ([$p[].type | ascii_upcase] == [
+            "C12A7328-F81F-11D2-BA4B-00A0C93EC93B",
+            "41092B05-9FC8-4523-994F-2DEF0408B176",
+            "2C7357ED-EBD2-46D9-AEC1-23D437EC2BF5",
+            "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709"]) and
+        ($p[0].name == "esp") and ($p[3].name | startswith("root-")) and
+        ($p[1].name == ($p[3].name + "-verity-sig")) and ($p[2].name == ($p[3].name + "-verity")) and
+        ([$p[].uuid] | unique | length) == 4 and
+        all(range(0;4); . as $i | $p[$i].size * $gpt.sectorsize >= $limits[$i]) and
+        all($p[]; .size > 0 and .start >= $gpt.firstlba and .start + .size <= $gpt.lastlba + 1 and
+            (.start + .size) * $gpt.sectorsize <= $bytes) and
+        all(range(1;4); . as $i | $p[$i].start >= ($p[$i-1].start + $p[$i-1].size))
+    ' <<< "$table" >/dev/null || fatal 'Not an installation disk: expected ESP, matching verity signature, verity and root partitions'
 }
 
 require_idle_whole_disk() {
@@ -288,7 +326,9 @@ require_no_holders() {
 }
 
 require_capacity() {
-    local device=$1 image_bytes=$2 device_bytes installed_bytes
+    local device=$1 image_bytes=$2 device_bytes installed_bytes sector_bytes
+    sector_bytes=$(sudo blockdev --getss "$device") || fatal 'Cannot read logical sector size'
+    [ "$sector_bytes" = 512 ] || fatal 'The disk image requires 512-byte logical sectors'
     device_bytes=$(sudo blockdev --getsize64 "$device") || fatal "Cannot read the size of $device"
     installed_bytes=$(installed_size_bytes)
     [ "$device_bytes" -ge "$image_bytes" ] || fatal "$device holds $device_bytes bytes, the image needs $image_bytes"
@@ -299,14 +339,19 @@ require_capacity() {
 # installed_size_bytes: the smallest disk first boot can partition. The image only holds the boot partition
 # and one root slot; first boot adds the second slot and the data partition, each at least its SizeMinBytes.
 installed_size_bytes() {
-    local definition minimum minimum_bytes total_bytes=$PARTITION_TABLE_BYTES
+    local definition minimum_bytes total_bytes=$PARTITION_TABLE_BYTES
     for definition in "$SCRIPT_DIR"/config/partitions/*.conf; do
-        minimum=$(sed -n 's/^SizeMinBytes=//p' "$definition")
-        [ -n "$minimum" ] || fatal "$definition has no SizeMinBytes"
-        minimum_bytes=$(parse_size_bytes "$minimum")
+        minimum_bytes=$(read_minimum_bytes "$definition")
         total_bytes=$((total_bytes + minimum_bytes))
     done
     echo "$total_bytes"
+}
+
+read_minimum_bytes() {
+    local minimum
+    minimum=$(sed -n 's/^SizeMinBytes=//p' "$1")
+    [[ $minimum =~ ^[0-9]+[KMG]?$ ]] || fatal "$1 has no valid SizeMinBytes"
+    parse_size_bytes "$minimum"
 }
 
 # parse_size_bytes <size>: a size as systemd-repart writes it (bytes, or with a K, M or G suffix).
@@ -324,7 +369,10 @@ parse_size_bytes() {
 
 # read_device_identity <device>: what tells this disk from another one, to notice a device that changed.
 read_device_identity() {
-    lsblk --nodeps --noheadings --bytes --output SIZE,MODEL,SERIAL,WWN "$1"
+    local identity
+    identity=$(lsblk --nodeps --noheadings --bytes --output DISK-SEQ,MAJ:MIN,SIZE,MODEL,SERIAL,WWN "$1") || fatal 'Cannot identify target disk'
+    [[ $identity =~ ^[[:space:]]*[0-9]+[[:space:]] ]] || fatal 'Cannot determine the target disk sequence number'
+    echo "$identity"
 }
 
 require_same_device() {
@@ -335,7 +383,7 @@ require_same_device() {
 
 confirm_erase() {
     local device=$1 answer
-    echo "Image:  ${IMAGE_FILES[0]##*/}"
+    echo "Image:  ${IMAGE_FILES[0]##*/}" >&2
     lsblk --output NAME,SIZE,MODEL,SERIAL,TRAN,WWN "$device"
     udevadm info --query=property --name="$device" | grep --extended-regexp '^(ID_SERIAL|ID_PATH)=' || true
     read -r -p "Erase $device and write the image? Type the device name to confirm: " answer
@@ -347,14 +395,17 @@ confirm_erase() {
 # The only step that changes the device.
 write_image() {
     local device=$1
-    image_stream | sudo dd of="$device" bs=4M conv=fsync status=progress
+    # Open the caller-owned private image without privilege; only the target needs sudo.
+    # shellcheck disable=SC2024
+    sudo dd of="$device" bs=4M conv=fsync status=progress < "$SNAPSHOT/disk.raw"
     sudo partprobe "$device"
 }
 
 verify_written_disk() {
     local device=$1 image_bytes=$2
     sudo sfdisk --verify "$device" > /dev/null || fatal "The partition table of $device is invalid after the write"
-    image_stream | sudo cmp --bytes="$image_bytes" - "$device" || fatal "$device does not match the image after the write"
+    # shellcheck disable=SC2024
+    sudo cmp --bytes="$image_bytes" - "$device" < "$SNAPSHOT/disk.raw" || fatal "$device does not match the image after the write"
 }
 
 is_block_device() {

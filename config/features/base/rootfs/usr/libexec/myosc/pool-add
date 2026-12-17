@@ -8,8 +8,9 @@
 set -euo pipefail
 shopt -s inherit_errexit
 
-readonly CRYPTSETUP_ATTACH=/usr/lib/systemd/systemd-cryptsetup
-readonly TEST_MAPPING=myosc-pool-test
+LIBEXEC=$(dirname "${BASH_SOURCE[0]}")
+readonly LIBEXEC
+# The EXIT handler reads these markers set by main around irreversible operations.
 phase=
 opened_mapping=
 
@@ -40,11 +41,15 @@ explain_partial_add() {
     esac
 }
 
+is_block_device() { [ -b "$1" ]; }
+
 refuse_if_in_use() {
-    local device=$1 mounts nodes fs
+    local device=$1 mounts nodes fs kind
     local holders=(/sys/class/block/"${device##*/}"/holders/*)
     local swap
-    [ -b "$device" ] || die "$device is not a block device"
+    is_block_device "$device" || die "$device is not a block device"
+    kind=$(lsblk --nodeps --raw --noheadings --output TYPE,RO "$device") || die "cannot inspect $device"
+    [ "$kind" = 'disk 0' ] || die "$device must be a writable whole disk"
     swap=$(swapon --noheadings --raw --show=NAME) || die "cannot list the active swap"
     ! grep --quiet --line-regexp --fixed-strings "$device" <<< "$swap" || die "$device is active swap"
     mounts=$(lsblk --noheadings --output MOUNTPOINTS "$device") || die "cannot inspect mounts on $device"
@@ -52,8 +57,8 @@ refuse_if_in_use() {
     nodes=$(lsblk --noheadings --list --output PATH "$device") || die "cannot inspect partitions on $device"
     [ "$nodes" = "$device" ] || die "$device has partitions or dependent devices"
     [ ! -e "${holders[0]}" ] || die "$device is in use by a device-mapper volume"
-    fs=$(lsblk --noheadings --output FSTYPE "$device") || die "cannot inspect filesystem on $device"
-    [ -z "${fs//[[:space:]]/}" ] || die "$device already holds a filesystem or LUKS container"
+    fs=$(wipefs --no-act --noheadings --output TYPE "$device") || die "cannot inspect signatures on $device"
+    [ -z "${fs//[[:space:]]/}" ] || die "$device already holds a partition table, filesystem or LUKS container"
 }
 
 next_label() {
@@ -85,11 +90,18 @@ confirm_wipe() {
     [ "$answer" = "$device" ] || die "not confirmed"
 }
 
-verify_tpm_unlock() {
-    local device=$1
-    "$CRYPTSETUP_ATTACH" attach "$TEST_MAPPING" "$device" - luks,tpm2-device=auto,headless=yes,readonly \
-        || die "the TPM2 slot does not unlock $device; it was not added to the pool"
-    cryptsetup close "$TEST_MAPPING"
+read_disk_identity() {
+    local identity
+    identity=$(lsblk --nodeps --noheadings --bytes --output DISK-SEQ,MAJ:MIN,SIZE,SERIAL,WWN "$1") || die 'cannot identify device'
+    [[ $identity =~ ^[[:space:]]*[0-9]+[[:space:]] ]] || die 'cannot read the disk sequence number'
+    echo "$identity"
+}
+
+verify_pool_member() {
+    local expected actual
+    expected=$(blkid --probe --match-tag UUID --output value /dev/mapper/data) || die 'cannot identify primary pool after addition'
+    actual=$(blkid --probe --match-tag UUID --output value "$1") || die 'cannot identify member after addition'
+    { [ -n "$expected" ] && [ "$actual" = "$expected" ]; } || die 'pool UUID mismatch after addition'
 }
 
 main() {
@@ -99,26 +111,28 @@ main() {
     [ -n "$device" ] || die "usage: pool-add <device>"
     if [ ! -t 0 ] || [ ! -t 2 ]; then die "run this in a terminal: it asks for a passphrase"; fi
 
-    [ -b "$device" ] || die "$device is not a block device"
+    is_block_device "$device" || die "$device is not a block device"
     device=$(realpath -- "$device")
-    primary=$("$(dirname "$0")/data-device")
+    exec 9>/run/lock/myosc-pool-add.lock
+    flock --nonblock 9 || die 'another pool addition is running'
+    "$LIBEXEC/data-seal" --check || die 'seal and verify the primary data volume before adding disks'
+    primary=$("$LIBEXEC/data-device")
     primary=$(realpath -- "$primary")
     [ "$device" != "$primary" ] || die "$device is the data volume itself"
     refuse_if_in_use "$device"
     if has_tpm2_enrollment "$primary"; then
         sealed=yes
     else
-        echo "myosc: the data volume has no TPM2 slot (run 'myosc data-seal'); $device will unlock with its passphrase only" >&2
+        echo "myosc: the data volume has no TPM2 slot; $device will unlock with its passphrase only" >&2
     fi
 
     label=$(next_label)
-    identity=$(lsblk --nodeps --noheadings --bytes --output MAJ:MIN,SIZE,SERIAL,WWN,DISK-SEQ "$device")
-    [ -n "$identity" ] || die 'cannot identify device'
+    identity=$(read_disk_identity "$device")
     confirm_wipe "$device"
     passphrase=$(read_passphrase "$device")
 
     refuse_if_in_use "$device"
-    current=$(lsblk --nodeps --noheadings --bytes --output MAJ:MIN,SIZE,SERIAL,WWN,DISK-SEQ "$device")
+    current=$(read_disk_identity "$device")
     [ "$identity" = "$current" ] || die 'device changed after confirmation'
     trap explain_partial_add EXIT
     phase=formatting
@@ -127,15 +141,18 @@ main() {
     if [ "$sealed" = yes ]; then
         printf '%s' "$passphrase" | systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs= --tpm2-public-key-pcrs=11 \
             --unlock-key-file=/dev/stdin "$device"
-        verify_tpm_unlock "$device"
+        cryptsetup open --test-passphrase --token-only --token-type systemd-tpm2 "$device" \
+            || die "the TPM2 slot does not unlock $device; it was not added to the pool"
     fi
 
     uuid=$(cryptsetup luksUUID "$device")
     name="$label-${uuid:0:8}"
-    printf '%s' "$passphrase" | cryptsetup open --type luks --allow-discards --key-file=- "$device" "$name"
+    printf '%s' "$passphrase" | cryptsetup open --type luks --allow-discards --disable-external-tokens --key-file=- "$device" "$name"
+    unset passphrase
     opened_mapping=$name
     phase=adding
     btrfs device add "/dev/mapper/$name" /var
+    verify_pool_member "/dev/mapper/$name"
     phase=
     echo "$device is now part of the pool as $label."
     echo "It unlocks at boot through the TPM2 slot (if sealed) or the passphrase; list the pool with: btrfs filesystem show /var"

@@ -20,13 +20,17 @@ VARIANT=legacy-nvidia ./build.sh image                  # build another variant 
 needs no build: it lints every script, validates the feature directories and the recipes, and runs the tests in
 `tests/`. `just check-boot` needs a built image: it boots it in a throwaway VM and checks first boot, the
 administrator account, sealing the data volume and a second boot that unlocks through the TPM, then does the same
-in a VM without a TPM, sealed with a passphrase that the second boot asks for.
+in a VM without a TPM, sealed with a passphrase that the second boot asks for. The first VM also gets an encrypted
+home and a second disk in the data pool. `just check-boot update <newer-version>` tests updates between two local
+builds made with the same keys: a forged and a damaged feed, a power cut, a good update with its rollback, and an
+unhealthy one that falls back. `MYOSC_VERSION` is then the installed version. Build with `EXTRA_CMDLINE=console=ttyS0`.
 
 Local builds go into `out/builds/<variant>/<version>/`. Choose a new `MYOSC_VERSION` to rebuild without
 replacing an existing image. VM, installer and partition planner default to the configured variant and require `MYOSC_VERSION`
 if it has more than one build. Set `VARIANT=custom` to select a `FEATURES=` build. Only use implicit local
 selection for your own builds; downloaded images require a signed manifest and space for a private copy.
-The installer keeps that copy beside the download. For read-only media, shared downloads or limited space,
+All installation modes also need room for a private sparse copy of the decompressed disk, inspected with
+`sfdisk` and `jq` before confirmation. Copies are created beside the input. For read-only media, shared downloads or limited space,
 set `MYOSC_INSTALL_TMPDIR` to a trusted writable directory. The installer refuses paths that let another
 user replace the copy or rename a parent directory during confirmation.
 Release tests need `sbsigntools`, `mtools`, `dosfstools` and binutils with PE support.
@@ -226,18 +230,60 @@ and `/etc/myosc/just` is imported, so a feature adds recipes by shipping a file.
 | hardware | `power`, `firmware-update`, `hardware` |
 | network | `network`, `wifi`, `firewall`, `bridge-create`, `bridge-status`, `bridge-delete` |
 
-`user-create <name>` creates an administrator: `wheel`, plus the hardware and virtualization groups that exist on
-the host. Existing accounts are refused, even if locked. After an interrupted creation, inspect the account,
-groups and storage before setting its password. `user-create <name> user` creates an ordinary account with no extra group, for a person or a workload.
-Either can be run again for an account whose creation stopped before it had a password. `root-lock` locks the root
+### Accounts and home encryption
+
+`user-create <name> [admin|user] [classic|homed]` defaults to a classic administrator (`wheel` and available
+hardware and virtualization groups). `user` creates an ordinary account without those privileges.
+
+```bash
+sudo myosc user-create operatorname admin homed   # interactive, separately encrypted LUKS/Btrfs home
+sudo myosc user-create worker user classic        # ordinary account on the encrypted data volume
+sudo myosc container-user-setup worker --linger   # start the user manager before first login
+```
+
+Choose `classic` for services. A classic home becomes available when the data volume is unlocked. A homed
+home is unlocked separately by authentication at login. Enabling linger does not supply that credential,
+and a TPM-sealed data volume does not unlock the home. Use a local password login before relying on keys
+inside the home. The home image starts at one third of available space, capped at 50 GiB. Inspect with
+`homectl inspect <name>`, change your own password with `passwd` (it asks for the old one last) and resize with `homectl resize`.
+Keep an independent backup: the data-volume recovery key is **not** a home recovery key.
+
+Existing accounts are refused, even if locked. Inspect partial creation before setting a password or rerunning
+container setup. `user-forget` destroys the account **and its home**; first archive and remove external container
+state. Homed reservations in `/etc/subuid` and `/etc/subgid` survive `homectl remove`: review them before
+reusing a name. `root-lock` locks the root
 password; it must be run with `sudo` from the account of an administrator who can log in, so the account that
 keeps access is the one proven to work. `provision` lists what a new host still needs (an administrator, a sealed
 data volume, a locked root) with the command for each; the same list is shown at login until nothing is left.
 
-`container-user-setup <name> [--linger]` prepares an account for rootless containers, including system containers
-that run their own rootless podman: it adds a second range of subordinate IDs up to one million (the ranges the
-account already has are never changed) and creates `/srv/users/<uid>`, owned by the account, for container state
-on the encrypted data volume. `user-create` runs it for every new account when the feature is present. `firmware-update` updates device firmware only: UEFI capsule (BIOS) updates are disabled in `fwupd`, because no `fwupd` ESP integration is set up.
+### Rootless containers
+
+`user-create` runs `container-user-setup <name>` when the containers feature is present. It appends missing
+subordinate UID/GID ranges up to one million of each and prepares two private directories on the encrypted
+data volume. `--check` verifies them without provisioning. `--linger` is for classic accounts only. Setup does
+not install mybox, add Quadlets, enable specific services or move any existing storage. After adding ranges to
+an existing account, stop its workloads and run `podman system migrate` as that user before restarting them.
+
+- `/srv/users/<uid>` holds explicit state binds such as mybox. Preserve numeric owners and subordinate ID
+  mappings when migrating existing state.
+- `/var/lib/containers/users/<uid>` is an optional Podman graphroot for images, writable layers and local
+  volumes. Prefer it for homed so layers do not consume the private home or depend on its ID mapping.
+  Home storage can also work with suitable mappings; test image extraction and subordinate owners first.
+  Both paths are protected by **host** encryption, not the additional per-user home password.
+
+Before the user's first Podman command, to select external storage put this in the user's
+`~/.config/containers/storage.conf` (merge into an existing `[storage]` section, leave `$UID` literal):
+
+```toml
+[storage]
+graphroot = "/var/lib/containers/users/$UID"
+```
+
+Verify with `podman info --format '{{.Store.GraphRoot}}'`. Do not set a system-wide graphroot or switch
+a live store: pointing at an empty directory does not migrate existing containers or volumes. Back up and
+restore persistent data separately. Login is still needed for a homed user's configuration and Quadlets.
+
+`firmware-update` updates device firmware only: UEFI capsule (BIOS) updates are disabled in `fwupd`, because no `fwupd` ESP integration is set up.
 
 `myosc update` is an A/B update through `systemd-sysupdate` (`usr/lib/sysupdate.d`): the new root, verity tree and
 signature go to the idle slot and the signed UKI is written last, with three boot tries. `myosc update <version>`
@@ -314,7 +360,8 @@ To install from a release, download the `.raw.zst` of your variant, its `SHA256S
 against `config/trust/manifest-keyring.pgp` and the checksum, joins the `.partNN` files the manifest lists, and
 refuses a disk that is mounted, used as swap, held by another device or smaller than both slots and a data
 partition need. It reads the disk back after writing. Without a keyring or a signature it stops; `--unverified`
-skips verification and says so.
+skips signature and checksum verification only. Even in this mode the installer requires an installation GPT
+with an ESP and matching root, verity and signature slots. Standalone update partitions are not install disks.
 
 Protect the repository before the first release, in its settings: require pull requests and the `check` workflow on
 `main`, and add a tag ruleset that lets only the owner create version tags and forbids moving or deleting them.
@@ -346,12 +393,16 @@ The workflow refuses a tag that is not on `main`, but only those rules stop some
   - A run that stopped before the bootstrap key was removed is finished by running it again with the same
     passphrase. Typing another one enrols it next to the first, and both then open the disk.
   - `myosc security-check` can tell that a passphrase and a recovery key are enrolled, not that you still know them.
-- Data pool: `myosc pool-add <device>` formats a whole disk as a LUKS2 container labelled `data-<N>`, protects it with
+- Data pool: seal the primary volume first. `myosc pool-add <device>` formats a blank, writable whole disk as a LUKS2 container labelled `data-<N>`, protects it with
   a passphrase (and a TPM2 slot when the data volume is sealed to the TPM, proven before the disk is added; next to
   a volume sealed with a passphrase the disk has its passphrase only), then adds it to the btrfs
   pool behind `/var`. At boot the initrd opens every `data-<N>` container it finds with the bootstrap key or the
-  TPM2 slot, without asking anything. Only when the pool is still incomplete does it ask, once, for a passphrase or
-  recovery key for the remaining disks; it waits up to two minutes for the pool to be complete. A disk carrying a `data-<N>` label but another filesystem is closed again.
+  TPM2 slot, without asking anything. Only while incomplete does it request credentials for remaining members.
+  Each answer is tried across them; three consecutive misses exhaust the prompt budget. Its two-minute discovery
+  timeout does not interrupt a console prompt. A mapping with a foreign or unconfirmed filesystem is closed.
+  Each added disk has its own passphrase: the primary recovery key is not automatically enrolled on other disks.
+  Adding capacity does not convert the Btrfs `single` data profile to a mirror. Loss of one member can take
+  the whole system offline. Keep independent backups.
   Disks that do not hold `/var` or `/etc` use an ordinary `/etc/crypttab` entry. `myosc pool-status` lists the pool.
   The unlock step lives in the initrd, so a host needs an update that ships a new UKI before it applies.
 - The ESP is mounted by a generator from the PARTUUID the firmware booted from (`LoaderDevicePartUUID`), so a second
@@ -366,7 +417,8 @@ A new version boots with three tries. `myosc-health.service` runs the base check
 `/usr/lib/myosc/health.d` or `/etc/myosc/health.d`) before `boot-complete.target`; only when they pass does
 `systemd-bless-boot` mark the entry good. The base checks are: the root is the verified, read-only verity device,
 `/var`, `/home`, `/srv` and the `/etc` layers are on the encrypted data volume, `/etc` is the overlay, `/efi` is the
-boot partition and SELinux enforces.
+boot partition and SELinux enforces. The check also requires writable state, overlay and ESP mounts and
+verifies that the data mapping is LUKS2.
 
 An unhealthy boot is not marked good, and systemd-boot returns to the previous entry once the tries are used up,
 but a try is only used by a restart. A host nobody watches opts in to restarting by itself with

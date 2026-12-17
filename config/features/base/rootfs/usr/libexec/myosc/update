@@ -48,6 +48,9 @@ main() {
         is_newer "$wanted" "$running" || die "$wanted is not newer than the running $running; use 'myosc rollback' to go back"
     fi
     "$LIBEXEC/esp-check"
+    # An interrupted or refused download leaves its slot half written, and sysupdate then refuses every retry.
+    # This removes only such leftovers: the running version is protected and complete ones fit the two slots.
+    "$LIBEXEC/sysupdate" vacuum || die "cannot clear the remains of an interrupted update"
     before=$(newest_installed)
     "$LIBEXEC/sysupdate" update ${wanted:+"$wanted"}
     after=$(newest_installed)

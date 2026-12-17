@@ -408,8 +408,8 @@ and stubs only for tools that need privileges or hardware (`rpm`, `getent`, `pas
 test with every behaviour change. Test names read like sentences. Shared helpers do not
 live in helper files; keep them in the test that uses them.
 
-What no test here covers (needs a build or hardware): blessing under enforcing SELinux, a boot after
-`data-seal` in either mode, the recovery key typed at the boot prompt, the ESP generator at boot, `update` and `rollback` on a real two-version feed, the release workflow on a
+What no `tests/*.test.sh` covers: anything that needs a boot. `scripts/check-boot.sh` covers part of that (see the rules for boot below).
+Nothing covers the recovery key typed at the boot prompt, real firmware, TPMs and GPUs, or the release workflow on a
 runner. Do not claim these work; say they were not exercised.
 
 ## Keeping the repository current
@@ -443,7 +443,7 @@ These are deliberate; do not "fix" them.
 | `UnifiedKernelImages` built by `ukify` in our pipeline | rule | Distribution kernel-install hooks need a live systemd and `/proc` |
 | `-alpha.N` prereleases | rejected | Partition label limit |
 | zstd level 3 by default | accepted | Time over a few percent of size; configurable |
-| Pool unlock at runtime | untested | `unlock-pool-members` and `pool-add` are covered by stubs only; real dm-crypt, TPM2, a multi-disk boot and members next to a passphrase-sealed volume are unverified |
+| Pool unlock at runtime | partially exercised | Two virtual disks, real dm-crypt and a software TPM have been exercised. Hardware, missing members and additional members next to a passphrase-sealed primary still need qualification |
 | `FEATURES=` builds named `custom` | rule | Never matches a release, so a local experiment can never update itself |
 | Power policy tools such as TLP or `powertop --auto-tune` | declined (carried over from myosi) | `power-profiles-daemon` owns it in the `power` feature; a second tool would fight it |
 | Homebrew installed by a command, not by a boot unit | accepted | The prefix needs an owner, and a boot unit would have to guess which user and run with a SELinux context nobody has booted; `sudo myosc homebrew` runs as the invoking user's own login and is idempotent. Not verified under enforcing SELinux |
@@ -480,8 +480,19 @@ When a lesson from one applies to the other, port it and say so in the commit.
 - **The TPM2 slot of a volume in use is proven with `cryptsetup open --test-passphrase --token-only --token-type
   systemd-tpm2`.** A second `systemd-cryptsetup attach` of a mapped volume fails with "device in use", so a proof
   built on it can never pass on a running host.
-- **`user-create` refuses all existing accounts.** A locked password does not identify an interrupted creation.
-  Do not recycle IDs while their `/srv/users` state is present.
+- **`user-create` refuses all existing accounts.** A locked password does not identify interrupted creation.
+  Check homed independently of NSS. Never grant access to UIDs with retained `/srv/users` or external graphroot state.
+  Homed creates an immediately usable account, so choose an unused home UID *before* creation. Generate both PAM
+  stacks with `authselect` in the rootfs, not just an authselect declaration. Keep the homed wizard disabled.
+  Use grow-only LUKS homes as in myosi: shrinking Btrfs during logout risks interruption on shutdown.
+- **Account protection needs both local and homed membership.** Check NSS and userdb, password eligibility,
+  shell and expiration. A failed enumeration is not an empty group. Serialize account operations and repeat
+  the guard and identity checks after confirmation. Inspect privileged homed JSON only in a pipe, never log it.
+  An inactive homed account can resolve to `/` with a fallback shell in NSS. Check the record's real shell and
+  the current machine's binding for storage and image path. Never pass a homed account to `userdel`.
+- **A signed partition is not a disk.** Inspect the actual private raw copy before asking to erase, including
+  on unverified installs. Recheck disk sequence, identity, capacity and use after confirmation. Never infer
+  artifact purpose from a compression suffix.
 - **`vm.sh` uses the 4 MB OVMF build.** The 2 MB build has no TPM support: the firmware measures nothing, every PCR
   stays zero, and sealing cannot be tested.
 - **`esp-check` proves three things:** `/efi` is the partition the firmware booted, that partition is on the disk of
@@ -495,7 +506,16 @@ When a lesson from one applies to the other, port it and say so in the commit.
   that cuts the session off undoes itself. Both creation and deletion require a checkpoint. Restore the saved
   uplink by UUID and refuse to delete profiles by display name.
 - **Subordinate ID ranges are appended, never rewritten.** Files of existing containers are owned by IDs of the
-  first range.
+  first range. `usermod` needs a classic account, so homed uses an append under the same allocation lock.
+  Keep per-user storage selection opt-in. Never silently change an existing graphroot or create Quadlets.
+  Linger cannot authenticate a homed user. An external graphroot avoids home image capacity and ID-mapping
+  constraints, but does not unlock the user's configuration or protect the store with the home password.
+- **Only a positive Btrfs identity match keeps a newly opened pool mapping.** Retry transient discovery,
+  close unknown and foreign mappings, and stop if closure fails. A successful unlock is not proof of membership.
+  Preserve `single` data allocation; adding a member is not a redundancy or backup operation.
+- **Mount sources can be aliases.** Btrfs may report the kernel dm node rather than its mapper symlink after
+  a multi-device reboot. Use `libexec/myosc/data-mount.sh` to compare the underlying node, and still require
+  the correct subvolume. A matching Btrfs UUID alone cannot distinguish a clone.
 - **Scripts that compute a value in `$(...)` set `shopt -s inherit_errexit`,** and the Containerfile assigns the result
   of `feature-files.sh` to a variable before using it. A failing command substitution inside another command's
   arguments is otherwise ignored, and the build continues with an empty list.
@@ -503,10 +523,17 @@ When a lesson from one applies to the other, port it and say so in the commit.
   cache key; without it a build after a key change reuses layers signed with the old key.
 - **A test that needs a UKI, a verity tree or a signed hash builds a real one** in its own file. There are no shared
   test helpers, and a stub that only looks like the artifact proves nothing about the checks.
+- **An interrupted update blocks the next one until it is vacuumed.** sysupdate gives a slot it is writing another
+  partition type, keeps it after a failure, and refuses to install that version again. `update` runs `vacuum`
+  first, and repart, which no longer recognizes the slot, may exit with 1 in the initrd and in the real root.
 - **Interactive console exchanges are never logged**, even on failures. They include recovery material.
 - **`scripts/check-boot.sh` is the runtime proof** for boot, unlock, `/etc`, health and provisioning changes. State in
   the pull request whether it ran. It boots one VM with a software TPM and one without a TPM, sealed with a
-  passphrase typed at the second boot after a wrong one. It does not cover the recovery key at the boot prompt, an update between two versions, real firmware or real TPMs.
+  passphrase typed at the second boot after a wrong one. The first VM has a homed administrator and a two-disk pool.
+  `check-boot.sh update <newer-version>` is the proof for the update path and needs two builds with the same keys. Only
+  the feed address and the trusted manifest key are the test's, set in the VM's `/etc`; the definitions and the
+  verification are the shipped ones. It does not cover the recovery key at the boot prompt, the GitHub feed, real
+  firmware or real TPMs.
 
 Open decisions that belong to the owner, deliberately not taken here: separate offline PK/KEK keys instead of one
 boot certificate, a TPM-plus-PIN unlock mode, a minimum strength for the sealing passphrase, the group set of an administrator, a variant without

@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Remove a local account and its home only after checking access and retained container state twice.
+# Usage: user-forget <name>
+# Environment: USERS_DIR, GRAPHROOT_DIR (UID state parents), ACCOUNT_LOCK (operator serialization), ROOT (account database root)
+set -euo pipefail
+shopt -s inherit_errexit
+readonly MACHINE_ID_FILE=${ROOT:-/}/etc/machine-id
+readonly USERS_DIR=${USERS_DIR:-/srv/users}
+readonly GRAPHROOT_DIR=${GRAPHROOT_DIR:-/var/lib/containers/users}
+readonly ACCOUNT_LOCK=${ACCOUNT_LOCK:-/run/lock/myosc-accounts.lock}
+LIBEXEC=$(dirname "$0")
+readonly LIBEXEC
+# shellcheck source=config/features/base/rootfs/usr/libexec/myosc/data-mount.sh
+source "$LIBEXEC/data-mount.sh"
+
+die() { echo "myosc: $*" >&2; exit 1; }
+
+main() {
+    local name=${1:-} identity current answer storage uid parent
+    [ "$#" = 1 ] || die 'usage: user-forget <name>'
+    "$LIBEXEC/user-guard" name-valid "$name"
+    exec 8> "$ACCOUNT_LOCK"
+    flock 8
+    identity=$(read_target "$name")
+    read -r storage uid <<< "$identity"
+    read -r -p "Delete $name ($storage, UID $uid) and their home directory? Type the name to confirm: " answer
+    [ "$answer" = "$name" ] || die 'not confirmed'
+    current=$(read_target "$name")
+    [ "$identity" = "$current" ] || die 'account changed while awaiting confirmation'
+    for parent in "$USERS_DIR" "$GRAPHROOT_DIR"; do
+        if [ -d "$parent/$uid" ]; then rmdir -- "$parent/$uid" || die 'container state changed'; fi
+    done
+    case $storage in
+        classic) userdel --remove "$name" ;;
+        homed)
+            homectl remove "$name"
+            echo 'Review retained /etc/subuid and /etc/subgid reservations before reusing the name.' >&2
+            ;;
+        *) die 'unknown account storage' ;;
+    esac
+    if getent passwd "$name" >/dev/null; then die 'account still resolves after deletion'; else
+        [ "$?" = 2 ] || die 'cannot verify account removal'
+    fi
+}
+
+read_target() {
+    local name=$1 uid storage parent first mount entry home machine
+    "$LIBEXEC/user-guard" can-forget "$name"
+    uid=$(id -u "$name")
+    { [[ $uid =~ ^[0-9]+$ ]] && [ "$uid" -ge 1000 ]; } || die 'not a regular user'
+    storage=$("$LIBEXEC/user-guard" storage "$name")
+    case $storage in
+        classic)
+            entry=$(getent passwd "$name") || die 'cannot verify home directory'
+            IFS=: read -r _ _ _ _ _ home _ <<< "$entry"
+            { [ "$home" = "/home/$name" ] && [ ! -L "$home" ]; } || die 'refusing a nonstandard home directory'
+            ;;
+        homed)
+            # Inactive homed users have an NSS fallback home of /. Verify the bound image instead.
+            read -r machine < "$MACHINE_ID_FILE" || die 'cannot read machine identity'
+            home=$(homectl inspect "$name" --json=short | jq -er --arg machine "$machine" '.binding[$machine].imagePath')
+            { [ "$home" = "/home/$name.home" ] && [ ! -L "$home" ]; } || die 'refusing a nonstandard home image'
+            ;;
+        *) die 'unknown account storage' ;;
+    esac
+    for mount in /home /var /srv; do
+        is_data_mount "$mount" || die "cannot verify $mount"
+    done
+    for parent in "$USERS_DIR" "$GRAPHROOT_DIR"; do
+        { [ ! -L "$parent" ] && [ ! -L "$parent/$uid" ]; } || die 'unexpected container state symlink'
+        [ -e "$parent/$uid" ] || continue
+        [ -d "$parent/$uid" ] || die 'unexpected container state path'
+        first=$(find "$parent/$uid" -mindepth 1 -maxdepth 1 -printf x -quit)
+        [ -z "$first" ] || die "Archive and remove $parent/$uid before releasing its ID mappings"
+    done
+    echo "$storage $uid"
+}
+
+main "$@"
