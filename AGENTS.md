@@ -40,8 +40,8 @@ mechanism in general terms.
   or a quoted heredoc so backticks survive.
 - A repository using SHA-256 object format: CI checks out with a manual `git init --object-format=sha256` step, not
   `actions/checkout`. Keep that in every workflow job.
-- Run `just check` before committing. It runs shellcheck at style level over every script (the CI image has a newer
-  shellcheck than most hosts, so patterns like `A && B || C` that your copy accepts can fail CI; write `if`), validates
+- Run `just check` before committing. It runs shellcheck at style level over every script, from the image pinned in the
+  `justfile` so that every machine and CI report the same findings (it needs podman), validates
   the feature and variant directories (`scripts/check/check-features.sh`) and runs every `tests/*.test.sh`. It needs no build
   and no root.
 - Workflows are validated with actionlint:

@@ -3,6 +3,7 @@
 set positional-arguments
 
 mode := "dev"
+shellcheck_image := "docker.io/koalaman/shellcheck:v0.11.0"
 
 default:
     @just --list
@@ -42,9 +43,10 @@ release version:
 # Lint the scripts, validate the features and run the tests; needs no build.
 check: lint features test
 
+# shellcheck runs from a pinned image, so every machine and CI report the same findings.
 lint:
     scripts/check/check-recipes.sh
-    shellcheck -S style *.sh scripts/*/*.sh tests/*.sh tests/vm/*.sh tests/vm/scenarios/*.sh config/features/*/rootfs/usr/libexec/*/* config/initrd/rootfs/usr/libexec/*/* config/features/*/rootfs/usr/bin/* config/features/*/rootfs/usr/lib/systemd/system-generators/*
+    podman run --rm --security-opt label=disable --volume "$PWD:/repo:ro" --workdir /repo {{shellcheck_image}} -S style *.sh scripts/*/*.sh tests/*.sh tests/vm/*.sh tests/vm/scenarios/*.sh config/features/*/rootfs/usr/libexec/*/* config/initrd/rootfs/usr/libexec/*/* config/features/*/rootfs/usr/bin/* config/features/*/rootfs/usr/lib/systemd/system-generators/*
 
 features:
     scripts/check/check-features.sh
