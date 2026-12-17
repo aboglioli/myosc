@@ -107,14 +107,14 @@ boot() {
     console wait-login 900 || fail "the VM did not reach a login prompt"
 }
 
-# The console closes while the system goes down, so the status of the command says nothing.
+# The restart is delayed: the command still reports its status, and the caller is reading the console again
+# before the system goes down, so nothing the next boot prints is lost.
 request_reboot() {
-    console run "systemctl reboot" 30 > /dev/null || true
+    console run "systemd-run --quiet --on-active=3 systemctl reboot" 30 > /dev/null || fail "the restart was not accepted"
 }
 
 reboot_guest() {
     request_reboot
-    sleep 5
     console wait-login 900 || fail "the VM did not come back after the restart"
 }
 
