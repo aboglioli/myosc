@@ -9,6 +9,8 @@
 # lowest refresh rate at the panel's current resolution that is still usable;
 # the mode in effect beforehand is remembered and restored on AC, so whatever
 # the niri config chose stays authoritative.
+#
+# Usage: display-refresh-rate
 
 set -euo pipefail
 

@@ -4,6 +4,7 @@
 # A queued path that is unsafe is dropped with a message. A path that could not be removed stays queued for
 # the next boot. A failed reset never stops the boot: the host comes up with the file it had.
 #
+# Usage: apply-etc-reset
 # Environment: LAYERS (the directory holding etc/ and reset.queue, default /sysroot/.etc)
 
 set -uo pipefail

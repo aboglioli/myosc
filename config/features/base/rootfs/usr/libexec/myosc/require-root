@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Exits with a message unless run as root.
+#
+# Usage: require-root
 
 set -euo pipefail
 

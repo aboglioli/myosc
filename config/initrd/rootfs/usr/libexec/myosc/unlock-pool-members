@@ -12,6 +12,7 @@
 # unattended key opens, is then left alone instead of holding up the boot with a prompt.
 # A container that opens but holds another btrfs filesystem is closed again: only members of this pool stay.
 #
+# Usage: unlock-pool-members
 # Environment: WAIT_SECONDS (default 120), PASSPHRASE_ATTEMPTS (default 3), BOOTSTRAP_KEY,
 #              CRYPTSETUP_ATTACH, ASK_PASSWORD (tool paths, for tests), SYS_BLOCK (sysfs block dir), MAPPER_DIR
 

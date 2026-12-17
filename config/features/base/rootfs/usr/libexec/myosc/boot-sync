@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Copies the image's signed systemd-boot to the ESP, replacing a copy that differs, and verifies the result.
 # Run after an update that changes the boot loader.
+#
+# Usage: boot-sync
 
 set -euo pipefail
 

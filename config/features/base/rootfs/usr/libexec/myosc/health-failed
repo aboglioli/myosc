@@ -8,6 +8,7 @@
 # or the attempts run out and the previous image, which is not on trial, boots and is never restarted from
 # here. The delay leaves time to log in and stop it: systemctl stop myosc-health-failed.service
 #
+# Usage: health-failed
 # Environment: OPT_IN_FILE, TRIAL_VARIABLE (paths), REBOOT_DELAY_SECONDS (default 300)
 
 set -euo pipefail

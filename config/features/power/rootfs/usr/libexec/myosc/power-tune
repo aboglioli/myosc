@@ -4,6 +4,8 @@
 # covers Intel/AMD/ARM and any vendor. Where power-profiles-daemon exists it
 # owns EPP and platform_profile, so we drive it instead of writing those
 # behind its back; power-profiles-daemon itself never reacts to the AC line.
+#
+# Usage: power-tune
 
 set -euo pipefail
 
