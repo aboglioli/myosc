@@ -180,6 +180,16 @@ for input in demo.verity-sig.raw.zst mismatch.raw; do
     assert_nothing_written
 done
 
+# --check runs the same checks of the image and never reaches a device.
+output=$(simulate --check "$WORK/images/demo.raw.zst" 2>&1)
+[[ $output == *'demo.raw.zst passed every check of an installation image. Nothing was written.'* ]]
+assert_nothing_written
+assert_refused 'Not an installation disk' simulate --check "$WORK/images/mismatch.raw"
+assert_refused 'usage:' simulate --check "$WORK/images/demo.raw.zst" "$DEVICE"
+assert_refused 'usage:' simulate --erase "$DEVICE"
+assert_nothing_written
+[ -z "$(find "$WORK/images" -name '.install.*')" ]
+
 # A signed image is written from its private copy: replacing the download at the confirmation changes nothing.
 output=$(AT_CONFIRMATION=replace-download REPLACED_FILE=$WORK/images/demo.raw.zst simulate "$DEVICE" "$WORK/images/demo.raw.zst" 2>&1)
 [[ $output == *"Wrote demo.raw.zst to $DEVICE and verified it."* ]]

@@ -360,6 +360,9 @@ or the new manifest key added to the keyring), wait until every host runs it, th
 `manifest-keyring.pgp` in one step strands every installed host on its current version, and `generate-manifest-key.sh`
 refuses to overwrite it for that reason. Losing the boot key means re-enrolling a new certificate on every host by hand.
 
+`./install-to-disk.sh --check <image>` runs the same checks of an image and stops before any device: use it to
+validate a download.
+
 To install from a release, download the `.raw.zst` of your variant, its `SHA256SUMS` and `SHA256SUMS.gpg`, and run
 `./install-to-disk.sh /dev/sdX myosc-<variant>_<version>_x86-64.raw.zst`. The installer verifies the signature
 against `config/trust/manifest-keyring.pgp` and the checksum, joins the `.partNN` files the manifest lists, and

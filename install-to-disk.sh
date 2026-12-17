@@ -9,6 +9,8 @@
 # the installation is noticed.
 #
 # Usage: install-to-disk.sh [--unverified] <device> [image]
+#        install-to-disk.sh --check [--unverified] [image]
+#   --check      run every check of the image and stop: no device is named, read or written
 #   device       whole disk, for example /dev/sdb; everything on it is erased
 #   image        a .raw, a .raw.zst, or the first part (.raw.zst.part00) of a split image; default: the
 #                local build selected by VARIANT and MYOSC_VERSION, without manifest verification. An image
@@ -29,7 +31,8 @@ source "$SCRIPT_DIR/scripts/lib/version.sh"
 
 readonly PARTITION_TABLE_BYTES=$((2 * 1024 * 1024))
 readonly MANIFEST_KEYRING=$SCRIPT_DIR/config/trust/manifest-keyring.pgp
-readonly USAGE='usage: install-to-disk.sh [--unverified] <device> [image]'
+readonly USAGE='usage: install-to-disk.sh [--unverified] <device> [image]
+       install-to-disk.sh --check [--unverified] [image]'
 
 # The files that hold the image, in order. The selection fills it once; every later step (measuring,
 # writing, comparing) reads these files and no other path. For a signed image they are the private copies.
@@ -372,14 +375,22 @@ is_block_device() {
 }
 
 main() {
-    local trust_mode=signed device requested_image image_bytes identity
-    while [ "${1:-}" = --unverified ]; do
-        trust_mode=unverified
+    local trust_mode=signed check_only=no device='' requested_image image_bytes identity
+    while [[ ${1:-} == --* ]]; do
+        case $1 in
+            --unverified) trust_mode=unverified ;;
+            --check) check_only=yes ;;
+            *) fatal "$USAGE" ;;
+        esac
         shift
     done
-    { [ "$#" -ge 1 ] && [ "$#" -le 2 ]; } || fatal "$USAGE"
-    device=$1
-    requested_image=${2:-}
+    if [ "$check_only" = no ]; then
+        [ "$#" -ge 1 ] || fatal "$USAGE"
+        device=$1
+        shift
+    fi
+    [ "$#" -le 1 ] || fatal "$USAGE"
+    requested_image=${1:-}
     [ -n "$requested_image" ] || trust_mode=local-build
     trap remove_snapshot EXIT
 
@@ -391,11 +402,15 @@ main() {
     esac
 
     # 2. Check the image and the device. Nothing is written yet.
-    require_idle_whole_disk "$device"
+    [ "$check_only" = yes ] || require_idle_whole_disk "$device"
     [ -n "$SNAPSHOT" ] || create_snapshot "${IMAGE_FILES[0]}"
     create_disk_copy
     image_bytes=$(stat -c %s "$SNAPSHOT/disk.raw")
     verify_disk_layout "$SNAPSHOT/disk.raw" "$image_bytes"
+    if [ "$check_only" = yes ]; then
+        echo "${IMAGE_FILES[0]##*/} passed every check of an installation image. Nothing was written."
+        return
+    fi
     require_capacity "$device" "$image_bytes"
 
     # 3. Ask, then check the device again: the answer can take long, and a disk can be swapped meanwhile.
