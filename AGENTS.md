@@ -16,7 +16,8 @@ itself there, with the weak spots fixed. Properties the whole design serves:
   database (`dm_verity.require_signatures=1`). The root hash is pinned in the signed UKI command line.
 - A/B root slots written by `systemd-sysupdate`, with systemd-boot boot counting and automatic fallback.
 - LUKS2 data partition with btrfs subvolumes for `/var`, `/home`, `/srv` and `/etc`'s writable layer; bootstrap key
-  replaced by TPM2 (PCR 11 signed policy) plus a recovery key through `myosc data-seal`.
+  replaced through `myosc data-seal` by TPM2 (PCR 11 signed policy) or, where the operator chooses it, a passphrase
+  asked at every boot, plus a recovery key in both cases.
 - `/etc` is an overlay: factory defaults (in the verity root) below, what a host changed above.
 - SELinux enforcing, kernel modules signed with the boot key (`module.sig_enforce=1`).
 - `sudo myosc <recipe>` is the operator interface (just recipes shipped in the image).
@@ -270,7 +271,7 @@ a host down.
 firmware -> systemd-boot -> signed UKI
   initrd: veritysetup (root hash from cmdline, signature checked by the kernel) -> /sysroot (erofs)
           systemd-repart       creates slot B and the data partition on first boot, grows data to the disk
-          myosc-unlock-data    /usr/libexec/myosc/unlock-data: find-data-partition, then bootstrap key, then TPM2
+          myosc-unlock-data    /usr/libexec/myosc/unlock-data: find-data-partition, then bootstrap key, then TPM2, then a prompt
           sysroot-.etc.mount   btrfs subvolume /etc -> /sysroot/.etc
           myosc-etc-prepare    mkdir the layers, apply queued etc resets, stamp SELinux labels
           sysroot-etc.mount    overlay: lower /usr/share/factory/etc, upper /.etc/etc, work /.etc/.work
@@ -306,13 +307,26 @@ version string (`validate_version` enforces it: `-rc.N` and `-beta.N` fit, `-alp
 - `config/features/base/rootfs/usr/libexec/myosc/data-seal` enrols TPM2 against the signed PCR 11 policy, **proves the
   TPM unlocks the disk** with a token-only credential test without mounting it again, creates or asks for
   the recovery key, and only then kills the bootstrap slot, authorized by the recovery key. It is idempotent. Killing a
-  slot must be authorized by a different slot.
-- The initrd unlock tries the bootstrap key first and falls back to the TPM, so a host keeps booting after `data-seal`.
+  slot must be authorized by a different slot. `data-seal --passphrase` runs the same steps with a passphrase of the
+  owner in place of the TPM2 slot, for a machine without a usable TPM2; the mode is always the operator's explicit
+  choice, never a fallback, because a TPM that is only disabled in the firmware looks the same as none. A key file
+  shows as `password` in `systemd-cryptenroll`, so a passphrase slot can only be recognized by its type once the
+  bootstrap key is retired; before that the passphrase is asked and tested.
+- The initrd unlock tries the bootstrap key first, falls back to the TPM, and asks at the console last, so a host
+  keeps booting after `data-seal` in either mode. That prompt serves the passphrase mode, the recovery key and a TPM
+  that refuses alike; no other unlock path exists for the passphrase mode.
+- A retired bootstrap key ends `data-seal`: it reports the mode and changes nothing, whatever option it was given.
+  Converting between the modes and rotating a passphrase are not implemented. A resumed run recognizes a passphrase
+  by testing it, so a different one typed on resume is enrolled as a second slot, not as a replacement.
+- Secrets are read with `IFS= read -r -s`: without `IFS=` the shell drops the spaces around what was typed and
+  another secret is enrolled than the one the operator confirmed.
 - Pool members (`data-<N>` LUKS labels) are opened by `unlock-pool-members` under `data-<N>-<LUKS UUID prefix>`, so duplicated labels never share a mapper name. Every attach passes `headless=yes`, so only the one shared passphrase prompt can ask. It is a service because generators run before udev sees any disk and the crypttab lives on the pool itself. `myosc pool-add` is the supported way to create a member; disks that gate neither `/var` nor `/etc` use a normal `/etc/crypttab`.
 - `find-data-partition` identifies the data partition from the root's PARTUUID (from the `roothash=` on the cmdline), on
   the same disk, and refuses ambiguity. Do not select by label alone: every myosc disk shares labels.
 - The bootstrap key is public in every release artifact (initrd on the ESP). A host is protected only after `data-seal`;
-  `myosc security-check` calls `data-seal --check` to verify retirement, TPM unlock and recovery enrollment.
+  `myosc security-check` calls `data-seal --check` to verify retirement, recovery enrollment and either TPM unlock
+  or, without a TPM2 slot, an enrolled passphrase. A TPM2 slot that exists and does not open the volume fails the
+  check even next to a passphrase.
   Enrollment alone does not prove the operator has retained the recovery credential.
 
 ### The ESP
@@ -389,13 +403,13 @@ with `set positional-arguments`. Rules:
 
 `tests/*.test.sh` each end with `<name>: ok`. They run real scripts against temporary directories, loopback files,
 and stubs only for tools that need privileges or hardware (`rpm`, `getent`, `passwd`, `nmcli`). Examples worth copying:
-`data-seal` against a loopback LUKS file through a pty, `semodule` against a throwaway chroot, mount logic under
+`data-seal --passphrase` against a LUKS file through a pty, `semodule` against a throwaway chroot, mount logic under
 `unshare -m`, the installer run to the end against a file with only `sudo` and `lsblk` replaced. Add or extend a
 test with every behaviour change. Test names read like sentences. Shared helpers do not
 live in helper files; keep them in the test that uses them.
 
-What no test here covers (needs a build or hardware): blessing under enforcing SELinux, TPM-only boot after
-`data-seal`, the ESP generator at boot, `update` and `rollback` on a real two-version feed, the release workflow on a
+What no test here covers (needs a build or hardware): blessing under enforcing SELinux, a boot after
+`data-seal` in either mode, the recovery key typed at the boot prompt, the ESP generator at boot, `update` and `rollback` on a real two-version feed, the release workflow on a
 runner. Do not claim these work; say they were not exercised.
 
 ## Keeping the repository current
@@ -429,7 +443,7 @@ These are deliberate; do not "fix" them.
 | `UnifiedKernelImages` built by `ukify` in our pipeline | rule | Distribution kernel-install hooks need a live systemd and `/proc` |
 | `-alpha.N` prereleases | rejected | Partition label limit |
 | zstd level 3 by default | accepted | Time over a few percent of size; configurable |
-| Pool unlock at runtime | untested | `unlock-pool-members` and `pool-add` are covered by stubs only; real dm-crypt, TPM2 and a multi-disk boot are unverified |
+| Pool unlock at runtime | untested | `unlock-pool-members` and `pool-add` are covered by stubs only; real dm-crypt, TPM2, a multi-disk boot and members next to a passphrase-sealed volume are unverified |
 | `FEATURES=` builds named `custom` | rule | Never matches a release, so a local experiment can never update itself |
 | Power policy tools such as TLP or `powertop --auto-tune` | declined (carried over from myosi) | `power-profiles-daemon` owns it in the `power` feature; a second tool would fight it |
 | Homebrew installed by a command, not by a boot unit | accepted | The prefix needs an owner, and a boot unit would have to guess which user and run with a SELinux context nobody has booted; `sudo myosc homebrew` runs as the invoking user's own login and is idempotent. Not verified under enforcing SELinux |
@@ -491,9 +505,10 @@ When a lesson from one applies to the other, port it and say so in the commit.
   test helpers, and a stub that only looks like the artifact proves nothing about the checks.
 - **Interactive console exchanges are never logged**, even on failures. They include recovery material.
 - **`scripts/check-boot.sh` is the runtime proof** for boot, unlock, `/etc`, health and provisioning changes. State in
-  the pull request whether it ran. It does not cover an update between two versions, real firmware or real TPMs.
+  the pull request whether it ran. It boots one VM with a software TPM and one without a TPM, sealed with a
+  passphrase typed at the second boot after a wrong one. It does not cover the recovery key at the boot prompt, an update between two versions, real firmware or real TPMs.
 
 Open decisions that belong to the owner, deliberately not taken here: separate offline PK/KEK keys instead of one
-boot certificate, a passphrase-only or TPM-plus-PIN unlock mode, the group set of an administrator, a variant without
+boot certificate, a TPM-plus-PIN unlock mode, a minimum strength for the sealing passphrase, the group set of an administrator, a variant without
 `devel` or `desktop` for servers, gaming defaults, and tracking the hash of each factory file so `etc-list` can tell a
 file the host changed from one that an older image shipped differently.

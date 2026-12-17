@@ -13,8 +13,8 @@ security-check: _root
     @/usr/libexec/myosc/security-check
 
 [group('security')]
-data-seal: _root
-    @/usr/libexec/myosc/data-seal
+data-seal *mode: _root
+    @/usr/libexec/myosc/data-seal "$@"
 
 [group('security')]
 pool-add device: _root

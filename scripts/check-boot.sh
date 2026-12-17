@@ -2,13 +2,14 @@
 # Boots a selected local image in a throwaway VM and checks the first-boot lifecycle on a running system:
 # a healthy enforcing boot (an image written to a disk is not on trial, so marking a boot as good is only
 # checked when the entry carries a boot counter), the /etc overlay, an administrator account, sealing the data volume to the TPM
-# with a recovery key, and a second boot that unlocks without the bootstrap key and without a prompt.
+# with a recovery key, and a second boot that unlocks without the bootstrap key and without a prompt. A second
+# VM without a TPM is sealed with a passphrase, and its second boot asks for it.
 #
 # It takes several minutes, needs KVM, OVMF and swtpm, and never touches a real disk: the VM has its own
 # disk, firmware variables and TPM under out/, removed at the start of every run. Build the image with
 # EXTRA_CMDLINE="console=ttyS0", or the console stays silent and every step times out.
 #
-# Usage: check-boot.sh
+# Usage: check-boot.sh [tpm | passphrase]    (default: both, one after the other)
 # Environment: MYOSC_VM_IMAGE (default: VARIANT and MYOSC_VERSION), MYOSC_SSH_PORT
 
 # The single-quoted commands below are run by the shell of the VM, not by this one.
@@ -26,6 +27,7 @@ readonly VM_NAME=check-boot
 readonly SOCKET=out/$VM_NAME.serial
 readonly TEST_USER=checkadmin
 readonly TEST_PASSWORD=check-boot-only
+readonly TEST_PASSPHRASE=check-boot-passphrase
 export MYOSC_VM_NAME=$VM_NAME MYOSC_SERIAL_SOCKET=$SOCKET
 passed=0
 
@@ -37,7 +39,9 @@ fail() {
 
 require_tools() {
     local tool
-    for tool in qemu-system-x86_64 swtpm python3; do
+    local -a tools=(qemu-system-x86_64 python3)
+    [ "$1" = passphrase ] || tools+=(swtpm)
+    for tool in "${tools[@]}"; do
         command -v "$tool" > /dev/null || fail "$tool is not installed"
     done
     [ -w /dev/kvm ] || fail "/dev/kvm is not usable"
@@ -77,17 +81,30 @@ check_healthy_boot() {
     guest "the root cannot be written" "! touch /usr/check-boot 2> /dev/null"
 }
 
-main() {
-    require_tools
-    stop_vm
-    rm -f "$SOCKET.log"
-    trap stop_vm EXIT
-
-    boot fresh
-    check_healthy_boot
+check_fresh_volume() {
     guest "the checklist names the open steps" '! myosc provision > /tmp/steps; grep --quiet data-seal /tmp/steps && grep --quiet user-create /tmp/steps'
     guest "the login message names the open steps" "grep --quiet 'not ready for use' /run/motd.d/10-myosc-provision"
     guest "the bootstrap key still opens a fresh volume" '[[ $(/usr/libexec/myosc/bootstrap-key-state "$(/usr/libexec/myosc/data-device)") == slot* ]]'
+}
+
+check_sealed_host() {
+    check_healthy_boot
+    guest "the bootstrap key stays retired" '[ "$(/usr/libexec/myosc/bootstrap-key-state "$(/usr/libexec/myosc/data-device)")" = retired ]'
+    guest "the checklist no longer asks to seal" '! myosc provision > /tmp/steps; ! grep --quiet "\[todo\].*data-seal" /tmp/steps && grep --quiet root-lock /tmp/steps'
+    guest "the security check finds only the open root account" '! myosc security-check > /tmp/security 2>&1; [ "$(grep --count ^FAIL /tmp/security)" -eq 1 ] && grep --quiet "^FAIL  root" /tmp/security'
+}
+
+power_off() {
+    scripts/vm-console.py "$SOCKET" run "systemctl poweroff" 30 > /dev/null 2>&1 || true
+    sleep 5
+    stop_vm
+}
+
+check_tpm_host() {
+    echo "check-boot: a machine with a TPM"
+    boot fresh
+    check_healthy_boot
+    check_fresh_volume
     guest "a change in /etc is recorded as local" "echo check-boot > /etc/check-boot && myosc etc-list | grep --quiet --extended-regexp '^local +check-boot$'"
 
     scripts/vm-console.py "$SOCKET" answer "myosc user-create $TEST_USER" 120 \
@@ -106,12 +123,57 @@ main() {
 
     reboot_guest
     guest "the sealed volume opened through the TPM, without a question" "journalctl --boot --grep 'opened through the TPM2 slot' --quiet"
-    check_healthy_boot
+    check_sealed_host
     guest "the change in /etc survived the restart" "grep --quiet check-boot /etc/check-boot"
-    guest "only root is left to lock" '! myosc provision > /tmp/steps; ! grep --quiet "\[todo\].*data-seal" /tmp/steps && grep --quiet root-lock /tmp/steps'
-    guest "the security check finds only the open root account" '! myosc security-check > /tmp/security 2>&1; [ "$(grep --count ^FAIL /tmp/security)" -eq 1 ] && grep --quiet "^FAIL  root" /tmp/security'
+    power_off
+}
 
-    scripts/vm-console.py "$SOCKET" run "systemctl poweroff" 30 > /dev/null 2>&1 || true
+check_passphrase_host() {
+    local refusal
+    echo "check-boot: a machine without a TPM"
+    MYOSC_TPM=no boot fresh
+    check_healthy_boot
+    check_fresh_volume
+    # data-seal needs the terminal, so its answer is read from the console instead of a file in the VM.
+    refusal=$(scripts/vm-console.py "$SOCKET" run "myosc data-seal" 120) && fail "a machine without a TPM was sealed to one"
+    [[ $refusal == *"data-seal --passphrase"* ]] || fail "sealing to a TPM that is not there does not name the passphrase mode"$'\n'"$refusal"
+    passed=$((passed + 1))
+    echo "ok    sealing to a TPM that is not there names the passphrase mode"
+    guest "a failed sealing leaves the bootstrap key" '[[ $(/usr/libexec/myosc/bootstrap-key-state "$(/usr/libexec/myosc/data-device)") == slot* ]]'
+
+    scripts/vm-console.py "$SOCKET" answer "myosc data-seal --passphrase" 300 \
+        "asked at every boot: " "$TEST_PASSPHRASE" "Repeat it: " "$TEST_PASSPHRASE" \
+        "(?s)Recovery key, shown once:\s+(\S+).*Type 'stored'[^:]*: " stored > /dev/null || fail "the data volume was not sealed with a passphrase"
+    passed=$((passed + 1))
+    echo "ok    the data volume was sealed with a passphrase"
+    guest "the bootstrap key no longer opens the volume" '[ "$(/usr/libexec/myosc/bootstrap-key-state "$(/usr/libexec/myosc/data-device)")" = retired ]'
+    guest "sealing again changes nothing" "myosc data-seal --passphrase | grep --quiet 'without a TPM2 slot; nothing to do'"
+
+    scripts/vm-console.py "$SOCKET" run "systemctl reboot" 30 > /dev/null || true
+    scripts/vm-console.py "$SOCKET" type 900 \
+        "enter its passphrase or the recovery key(?s:.*?)Please enter passphrase[^\n]*: " "not-$TEST_PASSPHRASE" \
+        "Please enter passphrase[^\n]*: " "$TEST_PASSPHRASE" || fail "the boot did not ask for the passphrase, or not again after a wrong one"
+    passed=$((passed + 1))
+    echo "ok    the boot asked for the passphrase, and again after a wrong one"
+    scripts/vm-console.py "$SOCKET" wait-login 900 || fail "the VM did not come up after the passphrase"
+    guest "the volume opened with the passphrase only" "! journalctl --boot --grep 'opened (through the TPM2 slot|with the bootstrap key)' --quiet"
+    check_sealed_host
+    power_off
+}
+
+main() {
+    local scenario=${1:-all}
+    case $scenario in
+        all | tpm | passphrase) ;;
+        *) fail "usage: check-boot.sh [tpm | passphrase]" ;;
+    esac
+    require_tools "$scenario"
+    stop_vm
+    rm -f "$SOCKET.log"
+    trap stop_vm EXIT
+
+    [ "$scenario" = passphrase ] || check_tpm_host
+    [ "$scenario" = tpm ] || check_passphrase_host
     echo "check-boot: $passed checks passed"
 }
 

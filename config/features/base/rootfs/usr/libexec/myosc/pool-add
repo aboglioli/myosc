@@ -65,13 +65,14 @@ next_label() {
     echo "data-$number"
 }
 
+# The passphrase is kept as typed: without IFS= the shell drops the spaces around it.
 read_passphrase() {
     local first second
-    read -r -s -p "New passphrase for $1: " first
+    IFS= read -r -s -p "New passphrase for $1: " first
     echo >&2
-    read -r -s -p "Repeat it: " second
+    IFS= read -r -s -p "Repeat it: " second
     echo >&2
-    [ -n "$first" ] || die "the passphrase is empty"
+    [ -n "${first//[[:space:]]/}" ] || die "the passphrase is empty"
     [ "$first" = "$second" ] || die "the passphrases differ"
     printf '%s' "$first"
 }

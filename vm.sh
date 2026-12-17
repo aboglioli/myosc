@@ -6,12 +6,13 @@
 #   fresh   start from a new copy of the image instead of the previous VM disk
 #
 # The VM has UEFI Secure Boot and a software TPM, like a real install. The firmware starts with no keys,
-# so the first boot enrols the image's keys and reboots once.
+# so the first boot enrols the image's keys and reboots once. MYOSC_TPM=no is a machine without a TPM.
 #
 # Environment (all optional):
 #   MYOSC_ROOT_PASSWORD   root password, default: myosc
 #   MYOSC_DISK_SIZE       size of the VM disk, default: 32G
 #   MYOSC_SECURE_BOOT     yes (default) or no
+#   MYOSC_TPM             yes (default) or no
 #   MYOSC_SERIAL_SOCKET   put the serial console on this unix socket and run in the background, for
 #                         scripts/vm-console.py; default: the console is this terminal
 #   MYOSC_SSH_PORT        port on this machine's loopback that reaches the VM's SSH, default: 2222
@@ -60,7 +61,6 @@ main() {
     root_password_hash=$(openssl passwd -6 "${MYOSC_ROOT_PASSWORD:-$IMAGE_NAME}")
     qemu=$(architecture_field qemu_system)
     prepare_disk "${1:-}"
-    start_tpm
 
     local -a firmware=(-machine 'q35,accel=kvm' -drive "if=pflash,format=qcow2,readonly=on,file=$FIRMWARE_DIR/OVMF_CODE_4M.qcow2")
     if [ "${MYOSC_SECURE_BOOT:-yes}" = yes ]; then
@@ -68,6 +68,12 @@ main() {
             -machine 'q35,smm=on,accel=kvm' -global 'driver=cfi.pflash01,property=secure,value=on'
             -drive "if=pflash,format=qcow2,readonly=on,file=$FIRMWARE_DIR/OVMF_CODE_4M.secboot.qcow2"
         )
+    fi
+
+    local -a tpm=()
+    if [ "${MYOSC_TPM:-yes}" = yes ]; then
+        start_tpm
+        tpm=(-chardev "socket,id=tpm,path=$TPM_DIR/socket" -tpmdev 'emulator,id=tpm0,chardev=tpm' -device 'tpm-crb,tpmdev=tpm0')
     fi
 
     local -a console=(-nographic)
@@ -78,8 +84,7 @@ main() {
     exec "$qemu" \
         "${firmware[@]}" -cpu host -m 4096 -smp 4 \
         -drive "if=pflash,format=qcow2,file=$FIRMWARE_VARIABLES" \
-        -chardev "socket,id=tpm,path=$TPM_DIR/socket" -tpmdev emulator,id=tpm0,chardev=tpm \
-        -device tpm-crb,tpmdev=tpm0 \
+        "${tpm[@]}" \
         -drive "file=$DISK,format=raw,if=virtio" \
         -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:${MYOSC_SSH_PORT:-2222}-:22" -device virtio-net-pci,netdev=net0 \
         -smbios "type=11,value=io.systemd.credential:passwd.hashed-password.root=$root_password_hash" \

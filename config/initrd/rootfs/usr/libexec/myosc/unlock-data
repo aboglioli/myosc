@@ -27,7 +27,7 @@ main() {
         say "the data partition opened through the TPM2 slot"
         return
     fi
-    say "the TPM2 slot did not open the data partition; enter a passphrase or the recovery key"
+    say "nothing opened the data partition unattended; enter its passphrase or the recovery key"
     "$CRYPTSETUP_ATTACH" attach data "$device" - luks,discard
 }
 

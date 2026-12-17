@@ -19,7 +19,8 @@ VARIANT=legacy-nvidia ./build.sh image                  # build another variant 
 `just` wraps the same steps (`just build`, `just vm fresh`, `just install /dev/sdX`, `just stage rootfs`, `just plan 128G`). `just check`
 needs no build: it lints every script, validates the feature directories and the recipes, and runs the tests in
 `tests/`. `just check-boot` needs a built image: it boots it in a throwaway VM and checks first boot, the
-administrator account, sealing the data volume and a second boot that unlocks through the TPM.
+administrator account, sealing the data volume and a second boot that unlocks through the TPM, then does the same
+in a VM without a TPM, sealed with a passphrase that the second boot asks for.
 
 Local builds go into `out/builds/<variant>/<version>/`. Choose a new `MYOSC_VERSION` to rebuild without
 replacing an existing image. VM, installer and partition planner default to the configured variant and require `MYOSC_VERSION`
@@ -332,8 +333,22 @@ The workflow refuses a tag that is not on `main`, but only those rules stop some
   alone unlocks the disk, creates a recovery key, and only then removes the bootstrap key, authorized by the recovery
   key. Write the recovery key down before continuing: it is shown once. Run `myosc security-check` before trusting a
   host; a check that cannot run counts as a failure.
+- A machine without a TPM2, with one too old for systemd (TPM 1.2) or with one you do not want to rely on is sealed
+  with `myosc data-seal --passphrase`: the same steps, with a passphrase of yours in place of the TPM. `data-seal`
+  never picks this by itself: when the TPM cannot be used it stops, keeps the bootstrap key and names the choice.
+  - Every boot then stops and asks for the passphrase at a console, the machine's own or a remote one. There is
+    no unattended boot in this mode.
+  - The passphrase is all that protects the disk: choose a long one used nowhere else. Anything that is not empty
+    is accepted, exactly as typed, spaces included.
+  - A sealed volume stays in the mode it was sealed in. `data-seal` on it only reports that mode, whichever option
+    it is given; it neither converts between TPM and passphrase nor changes the passphrase. Changing either is
+    done with `systemd-cryptenroll` by hand for now.
+  - A run that stopped before the bootstrap key was removed is finished by running it again with the same
+    passphrase. Typing another one enrols it next to the first, and both then open the disk.
+  - `myosc security-check` can tell that a passphrase and a recovery key are enrolled, not that you still know them.
 - Data pool: `myosc pool-add <device>` formats a whole disk as a LUKS2 container labelled `data-<N>`, protects it with
-  a passphrase (and a TPM2 slot once `data-seal` has run, proven before the disk is added), then adds it to the btrfs
+  a passphrase (and a TPM2 slot when the data volume is sealed to the TPM, proven before the disk is added; next to
+  a volume sealed with a passphrase the disk has its passphrase only), then adds it to the btrfs
   pool behind `/var`. At boot the initrd opens every `data-<N>` container it finds with the bootstrap key or the
   TPM2 slot, without asking anything. Only when the pool is still incomplete does it ask, once, for a passphrase or
   recovery key for the remaining disks; it waits up to two minutes for the pool to be complete. A disk carrying a `data-<N>` label but another filesystem is closed again.
@@ -406,7 +421,8 @@ of the build; the build fails if the root ships a vendor's microcode and the arc
 ## Before real hardware
 
 - The bootstrap LUKS key `keys/data.key` sits in the initrd on the unencrypted ESP, so a host is only protected after
-  `myosc data-seal`. Until then anyone holding the disk can read it.
+  `myosc data-seal`, or `myosc data-seal --passphrase` on a machine without a usable TPM2. Until then anyone
+  holding the disk can read it.
 - Enrol the boot certificate from the firmware setup (or put the firmware in Setup Mode), then check with `myosc secure-boot`.
   Modules are signed with the same key, so NVIDIA loads once it is enrolled.
 - SELinux is enforcing. Add `audit=1` to the command line to see denials.

@@ -54,9 +54,10 @@ test:
     set -euo pipefail
     for test in tests/*.test.sh; do "$test"; done
 
-# Boot the selected image in a throwaway VM and check first boot, sealing and a second boot; takes minutes.
-check-boot:
-    scripts/check-boot.sh
+# Boot the selected image in throwaway VMs and check first boot, sealing and a second boot, with a TPM and
+# without one; takes minutes. A scenario, tpm or passphrase, runs only that one.
+check-boot *scenario:
+    scripts/check-boot.sh "$@"
 
 # Remove the build output and the local stage images.
 clean:
