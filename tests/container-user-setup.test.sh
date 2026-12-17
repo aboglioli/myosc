@@ -136,7 +136,7 @@ refused 'unexpected group' STUB_GROUP_MODE=1000:755 "$SETUP" alice --check
 refused 'linger cannot unlock' "$SETUP" jane --linger
 [ ! -e "$GRAPHROOT_DIR/60001" ]
 "$SETUP" jane >/dev/null
-[ -d "$GRAPHROOT_DIR/60001" ] && [ -d "$USERS_DIR/60001" ] || fail 'missing homed container state'
+{ [ -d "$GRAPHROOT_DIR/60001" ] && [ -d "$USERS_DIR/60001" ]; } || fail 'missing homed container state'
 [ "$(total "$WORK/subuid" jane)" = 1000000 ]
 [ "$(total "$WORK/subgid" jane)" = 1000000 ]
 [ ! -e "$USERS_DIR/60001.owner" ]

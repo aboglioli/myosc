@@ -61,7 +61,7 @@ require_unused_name() {
     awk -F: -v name="$name" '$1 == name { exit 1 }' "$SUBUID_FILE" "$SUBGID_FILE" \
         || die "cannot exclude retained subordinate IDs for $name; review the reservations before reuse"
     for path in "/home/$name" "/home/$name.home"; do
-        [ ! -e "$path" ] && [ ! -L "$path" ] || die "refusing existing home state at $path"
+        { [ ! -e "$path" ] && [ ! -L "$path" ]; } || die "refusing existing home state at $path"
     done
 }
 

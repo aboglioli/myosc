@@ -347,7 +347,7 @@ check_update() {
     image=$(MYOSC_VM_IMAGE='' local_build_image out/builds)
     old=$(basename "$(dirname "$image")")
     validate_version "$new"
-    [ "$new" != "$old" ] && [ "$(printf '%s\n%s\n' "$old" "$new" | sort --version-sort | tail -n 1)" = "$new" ] \
+    { [ "$new" != "$old" ] && [ "$(printf '%s\n%s\n' "$old" "$new" | sort --version-sort | tail -n 1)" = "$new" ]; } \
         || fail "$new is not newer than the installed $old"
     readonly RELEASE_DIR=$PWD/out/releases/$VARIANT/$new
     [ -d "$RELEASE_DIR" ] || scripts/stage-release.sh "out/builds/$VARIANT/$new" "$RELEASE_DIR" "$new"

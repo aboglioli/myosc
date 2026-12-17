@@ -101,7 +101,7 @@ verify_pool_member() {
     local expected actual
     expected=$(blkid --probe --match-tag UUID --output value /dev/mapper/data) || die 'cannot identify primary pool after addition'
     actual=$(blkid --probe --match-tag UUID --output value "$1") || die 'cannot identify member after addition'
-    [ -n "$expected" ] && [ "$actual" = "$expected" ] || die 'pool UUID mismatch after addition'
+    { [ -n "$expected" ] && [ "$actual" = "$expected" ]; } || die 'pool UUID mismatch after addition'
 }
 
 main() {
