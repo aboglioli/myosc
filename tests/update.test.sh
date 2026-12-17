@@ -23,6 +23,10 @@ case $1 in
         [ -z "${STUB_FEED_FAILS:-}" ] || exit 1
         echo "{\"current\":\"$(cat "$STUB_INSTALLED")\",\"all\":[]}"
         ;;
+    vacuum)
+        [ -z "${STUB_VACUUM_FAILS:-}" ] || exit 1
+        [ -z "${STUB_PARTIAL:-}" ] || echo 2026.12.10.01 > "$STUB_INSTALLED"
+        ;;
     update)
         [ -z "${STUB_UPDATE_FAILS:-}" ] || exit 1
         [ -z "${STUB_AVAILABLE:-}" ] || echo "$STUB_AVAILABLE" > "$STUB_INSTALLED"
@@ -92,6 +96,14 @@ assert_log "bootctl set-default "
 reset
 STUB_AVAILABLE=2026.12.12.01 "$UPDATE" 2026.12.12.01 > /dev/null
 assert_log "sysupdate update 2026.12.12.01"
+
+# An interrupted update is listed as the newest installed version until its remains are removed.
+reset
+echo 2026.12.11.01 > "$WORK/installed"
+output=$(STUB_PARTIAL=1 STUB_AVAILABLE=2026.12.11.01 "$UPDATE")
+[[ $output == *"Reboot to run 2026.12.11.01"* ]] || { echo "FAIL: an interrupted update was not retried" >&2; exit 1; }
+assert_refused "interrupted update" STUB_VACUUM_FAILS=1 "$UPDATE"
+assert_no_log "sysupdate update"
 
 assert_refused "rollback unpin" STUB_AVAILABLE=2026.12.11.01 STUB_BOOTCTL_FAILS=1 "$UPDATE"
 echo "update: ok"
