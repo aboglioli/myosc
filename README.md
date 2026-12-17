@@ -253,10 +253,34 @@ password; it must be run with `sudo` from the account of an administrator who ca
 keeps access is the one proven to work. `provision` lists what a new host still needs (an administrator, a sealed
 data volume, a locked root) with the command for each; the same list is shown at login until nothing is left.
 
-`container-user-setup <name> [--linger]` prepares an account for rootless containers, including system containers
-that run their own rootless podman: it adds a second range of subordinate IDs up to one million (the ranges the
-account already has are never changed) and creates `/srv/users/<uid>`, owned by the account, for container state
-on the encrypted data volume. `user-create` runs it for every new account when the feature is present. `firmware-update` updates device firmware only: UEFI capsule (BIOS) updates are disabled in `fwupd`, because no `fwupd` ESP integration is set up.
+### Rootless containers
+
+`user-create` runs `container-user-setup <name>` when the containers feature is present. It appends missing
+subordinate UID/GID ranges up to one million of each and prepares two private directories on the encrypted
+data volume. `--check` verifies them without provisioning. `--linger` is for classic accounts only. Setup does
+not install mybox, add Quadlets, enable specific services or move any existing storage. After adding ranges to
+an existing account, stop its workloads and run `podman system migrate` as that user before restarting them.
+
+- `/srv/users/<uid>` holds explicit state binds such as mybox. Preserve numeric owners and subordinate ID
+  mappings when migrating existing state.
+- `/var/lib/containers/users/<uid>` is an optional Podman graphroot for images, writable layers and local
+  volumes. Prefer it for homed so layers do not consume the private home or depend on its ID mapping.
+  Home storage can also work with suitable mappings; test image extraction and subordinate owners first.
+  Both paths are protected by **host** encryption, not the additional per-user home password.
+
+Before the user's first Podman command, to select external storage put this in the user's
+`~/.config/containers/storage.conf` (merge into an existing `[storage]` section, leave `$UID` literal):
+
+```toml
+[storage]
+graphroot = "/var/lib/containers/users/$UID"
+```
+
+Verify with `podman info --format '{{.Store.GraphRoot}}'`. Do not set a system-wide graphroot or switch
+a live store: pointing at an empty directory does not migrate existing containers or volumes. Back up and
+restore persistent data separately. Login is still needed for a homed user's configuration and Quadlets.
+
+`firmware-update` updates device firmware only: UEFI capsule (BIOS) updates are disabled in `fwupd`, because no `fwupd` ESP integration is set up.
 
 `myosc update` is an A/B update through `systemd-sysupdate` (`usr/lib/sysupdate.d`): the new root, verity tree and
 signature go to the idle slot and the signed UKI is written last, with three boot tries. `myosc update <version>`

@@ -506,7 +506,10 @@ When a lesson from one applies to the other, port it and say so in the commit.
   that cuts the session off undoes itself. Both creation and deletion require a checkpoint. Restore the saved
   uplink by UUID and refuse to delete profiles by display name.
 - **Subordinate ID ranges are appended, never rewritten.** Files of existing containers are owned by IDs of the
-  first range.
+  first range. `usermod` needs a classic account, so homed uses an append under the same allocation lock.
+  Keep per-user storage selection opt-in. Never silently change an existing graphroot or create Quadlets.
+  Linger cannot authenticate a homed user. An external graphroot avoids home image capacity and ID-mapping
+  constraints, but does not unlock the user's configuration or protect the store with the home password.
 - **Only a positive Btrfs identity match keeps a newly opened pool mapping.** Retry transient discovery,
   close unknown and foreign mappings, and stop if closure fails. A successful unlock is not proof of membership.
   Preserve `single` data allocation; adding a member is not a redundancy or backup operation.

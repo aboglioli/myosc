@@ -8,17 +8,31 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-SETUP=$PWD/config/features/containers/rootfs/usr/libexec/myosc/container-user-setup
-mkdir -p "$WORK/bin" "$WORK/users"
+SETUP=$WORK/container-user-setup
+cp config/features/containers/rootfs/usr/libexec/myosc/container-user-setup "$SETUP"
+cp config/features/base/rootfs/usr/libexec/myosc/{user-guard,data-mount.sh} "$WORK/"
+mkdir -p "$WORK/bin" "$WORK/users" "$WORK/graphs"
+export GRAPHROOT_DIR=$WORK/graphs ROOT=$WORK
+mkdir "$ROOT/etc"
+printf '%032d\n' 1 > "$ROOT/etc/machine-id"
 
 cat > "$WORK/bin/getent" << 'STUB'
 #!/usr/bin/env bash
+if [ "$1" = -s ]; then
+    shift 2
+    [ "$2" != jane ] || exit 2
+fi
 case $2 in
+    jane) echo 'jane:x:60001:60001::/home/jane:/bin/bash' ;;
     alice) echo "alice:x:1000:1000::/home/alice:/bin/bash" ;;
     bob) echo "bob:x:1001:1001::/home/bob:/bin/bash" ;;
     daemon) echo "daemon:x:2:2::/:/usr/sbin/nologin" ;;
     *) exit 2 ;;
 esac
+STUB
+cat > "$WORK/bin/homectl" <<'STUB'
+#!/bin/sh
+echo '{"userName":"jane","storage":"luks"}'
 STUB
 cat > "$WORK/bin/usermod" << 'STUB'
 #!/usr/bin/env bash
@@ -39,7 +53,7 @@ cat > "$WORK/bin/mountpoint" << 'STUB'
 STUB
 cat > "$WORK/bin/findmnt" << 'STUB'
 #!/usr/bin/env bash
-echo '/dev/mapper/data[/srv] btrfs'
+echo "/dev/mapper/data[$3] btrfs"
 STUB
 cat > "$WORK/bin/install" << 'STUB'
 #!/usr/bin/env bash
@@ -53,7 +67,7 @@ case $1 in
     --format=%g:%a) echo "${STUB_GROUP_MODE:-1000:700}"; exit ;;
 esac
 case ${*: -1} in
-    "$USERS_DIR") echo "${STUB_PARENT_OWNER:-0}" ;;
+    "$USERS_DIR"|"$GRAPHROOT_DIR") echo "${STUB_PARENT_OWNER:-0}" ;;
     *) cat "${*: -1}.owner" 2> /dev/null || echo 1000 ;;
 esac
 STUB
@@ -118,6 +132,14 @@ refused "belongs to another account" "$SETUP" alice
 rm "$WORK/users/1000.owner"
 "$SETUP" alice --check > /dev/null
 refused 'unexpected group' STUB_GROUP_MODE=1000:755 "$SETUP" alice --check
+[ -d "$GRAPHROOT_DIR/1000" ] || fail 'missing optional graphroot'
+refused 'linger cannot unlock' "$SETUP" jane --linger
+[ ! -e "$GRAPHROOT_DIR/60001" ]
+"$SETUP" jane >/dev/null
+[ -d "$GRAPHROOT_DIR/60001" ] && [ -d "$USERS_DIR/60001" ] || fail 'missing homed container state'
+[ "$(total "$WORK/subuid" jane)" = 1000000 ]
+[ "$(total "$WORK/subgid" jane)" = 1000000 ]
+[ ! -e "$USERS_DIR/60001.owner" ]
 echo 'someone:524289:30' >> "$WORK/subuid"
 refused 'overlapping' "$SETUP" alice --check
 sed -i '$d' "$WORK/subuid"
