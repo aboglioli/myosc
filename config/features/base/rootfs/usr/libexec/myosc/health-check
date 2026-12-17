@@ -51,7 +51,7 @@ check_state() {
     "$LIBEXEC/data-device" >/dev/null || fail 'cannot verify the LUKS2 backing device of /var'
     for target in /var /home /srv /.etc; do
         source=$(mount_field "$target" SOURCE) || { fail "$target is not mounted"; continue; }
-        is_mapping_source "$source" /dev/mapper/data || fail "$target is on $source, not on the data volume"
+        is_mapping_source "$source" "$DATA_VOLUME" || fail "$target is on $source, not on the data volume"
         [[ ,$(mount_field "$target" OPTIONS), == *,rw,* ]] || fail "$target is not writable"
         expected=${target/\/.etc//etc}
         [ "$(mount_field "$target" FSTYPE)" = btrfs ] || fail "$target is not Btrfs"
