@@ -227,10 +227,28 @@ and `/etc/myosc/just` is imported, so a feature adds recipes by shipping a file.
 | hardware | `power`, `firmware-update`, `hardware` |
 | network | `network`, `wifi`, `firewall`, `bridge-create`, `bridge-status`, `bridge-delete` |
 
-`user-create <name>` creates an administrator: `wheel`, plus the hardware and virtualization groups that exist on
-the host. Existing accounts are refused, even if locked. After an interrupted creation, inspect the account,
-groups and storage before setting its password. `user-create <name> user` creates an ordinary account with no extra group, for a person or a workload.
-Either can be run again for an account whose creation stopped before it had a password. `root-lock` locks the root
+### Accounts and home encryption
+
+`user-create <name> [admin|user] [classic|homed]` defaults to a classic administrator (`wheel` and available
+hardware and virtualization groups). `user` creates an ordinary account without those privileges.
+
+```bash
+sudo myosc user-create operatorname admin homed   # interactive, separately encrypted LUKS/Btrfs home
+sudo myosc user-create worker user classic        # ordinary account on the encrypted data volume
+sudo myosc container-user-setup worker --linger   # start the user manager before first login
+```
+
+Choose `classic` for services. A classic home becomes available when the data volume is unlocked. A homed
+home is unlocked separately by authentication at login. Enabling linger does not supply that credential,
+and a TPM-sealed data volume does not unlock the home. Use a local password login before relying on keys
+inside the home. The home image starts at one third of available space, capped at 50 GiB. Inspect with
+`homectl inspect <name>`, change the password with `homectl passwd <name>` and resize with `homectl resize`.
+Keep an independent backup: the data-volume recovery key is **not** a home recovery key.
+
+Existing accounts are refused, even if locked. Inspect partial creation before setting a password or rerunning
+container setup. `user-forget` destroys the account **and its home**; first archive and remove external container
+state. Homed reservations in `/etc/subuid` and `/etc/subgid` survive `homectl remove`: review them before
+reusing a name. `root-lock` locks the root
 password; it must be run with `sudo` from the account of an administrator who can log in, so the account that
 keeps access is the one proven to work. `provision` lists what a new host still needs (an administrator, a sealed
 data volume, a locked root) with the command for each; the same list is shown at login until nothing is left.

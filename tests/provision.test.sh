@@ -25,6 +25,7 @@ STUB
 cat > "$WORK/libexec/user-guard" << 'STUB'
 #!/usr/bin/env bash
 [ -z "${STUB_ADMIN:-}" ] || echo "$STUB_ADMIN"
+[ -z "${FAIL_ADMIN:-}" ]
 STUB
 cat > "$WORK/libexec/data-device" << 'STUB'
 #!/usr/bin/env bash
@@ -59,7 +60,7 @@ output=$(STUB_ADMIN=alice STUB_ROOT=L STUB_KEY="slot 0" "$PROVISION") && fail "a
 [[ $output == *"[done] root is locked"* ]] || fail "a locked root was not recognized"
 STUB_ADMIN=alice STUB_ROOT=L STUB_KEY=retired "$PROVISION" > /dev/null || fail "a provisioned host still has open steps"
 
-for failure in NO_RECOVERY BROKEN_TPM; do
+for failure in NO_RECOVERY BROKEN_TPM FAIL_ADMIN; do
     if env "$failure=1" STUB_ADMIN=alice STUB_ROOT=L STUB_KEY=retired "$PROVISION" >/dev/null; then fail "ignored $failure"; fi
 done
 STUB_KEY="slot 0" "$PROVISION" --motd > /dev/null || fail "writing the login message must not fail the boot"

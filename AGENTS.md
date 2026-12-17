@@ -480,8 +480,16 @@ When a lesson from one applies to the other, port it and say so in the commit.
 - **The TPM2 slot of a volume in use is proven with `cryptsetup open --test-passphrase --token-only --token-type
   systemd-tpm2`.** A second `systemd-cryptsetup attach` of a mapped volume fails with "device in use", so a proof
   built on it can never pass on a running host.
-- **`user-create` refuses all existing accounts.** A locked password does not identify an interrupted creation.
-  Do not recycle IDs while their `/srv/users` state is present.
+- **`user-create` refuses all existing accounts.** A locked password does not identify interrupted creation.
+  Check homed independently of NSS. Never grant access to UIDs with retained `/srv/users` or external graphroot state.
+  Homed creates an immediately usable account, so choose an unused home UID *before* creation. Generate both PAM
+  stacks with `authselect` in the rootfs, not just an authselect declaration. Keep the homed wizard disabled.
+  Use grow-only LUKS homes as in myosi: shrinking Btrfs during logout risks interruption on shutdown.
+- **Account protection needs both local and homed membership.** Check NSS and userdb, password eligibility,
+  shell and expiration. A failed enumeration is not an empty group. Serialize account operations and repeat
+  the guard and identity checks after confirmation. Inspect privileged homed JSON only in a pipe, never log it.
+  An inactive homed account can resolve to `/` with a fallback shell in NSS. Check the record's real shell and
+  the current machine's binding for storage and image path. Never pass a homed account to `userdel`.
 - **A signed partition is not a disk.** Inspect the actual private raw copy before asking to erase, including
   on unverified installs. Recheck disk sequence, identity, capacity and use after confirmation. Never infer
   artifact purpose from a compression suffix.

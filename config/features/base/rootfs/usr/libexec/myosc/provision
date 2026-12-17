@@ -9,6 +9,7 @@
 # Environment: MOTD_FILE (default /run/motd.d/10-myosc-provision)
 
 set -uo pipefail
+shopt -s inherit_errexit
 
 readonly MOTD_FILE=${MOTD_FILE:-/run/motd.d/10-myosc-provision}
 LIBEXEC=$(dirname "$0")
@@ -27,8 +28,9 @@ step() {
 
 check_administrator() {
     local administrators
-    administrators=$("$LIBEXEC/user-guard" administrators 2> /dev/null | paste -sd' ' -)
-    if [ -n "$administrators" ]; then
+    if ! administrators=$("$LIBEXEC/user-guard" administrators 2> /dev/null | paste -sd' ' -); then
+        step open 'cannot verify administrator accounts' 'sudo /usr/libexec/myosc/user-guard administrators'
+    elif [ -n "$administrators" ]; then
         step ready "an administrator can log in ($administrators)"
     else
         step open "create an administrator account" "sudo myosc user-create <name>"

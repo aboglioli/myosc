@@ -1,5 +1,9 @@
 enable var.mount
 enable home.mount
+enable systemd-userdbd.socket
+enable systemd-homed.service
+# Only the operator creates accounts; never start an unattended first-boot wizard.
+disable systemd-homed-firstboot.service
 enable srv.mount
 enable sshd.service
 enable NetworkManager.service
