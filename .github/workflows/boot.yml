@@ -1,0 +1,59 @@
+name: boot
+
+# Builds one small image with throwaway keys and runs the checks on a booted system (tests/vm) in qemu: first
+# boot, sealing and a second boot, with a TPM and without one. It publishes nothing. A build takes long, so it
+# does not run on every push: start it by hand, or label a pull request `boot-test`.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+concurrency:
+  group: boot-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  boot:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'boot-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      FEATURES: containers
+      BUILD_MODE: dev
+      EXTRA_CMDLINE: console=ttyS0
+      MYOSC_VERSION: 2000.01.01.01
+    steps:
+      - name: Check out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)" \
+            fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+
+      - name: Configure the container storage
+        run: |
+          sudo mkdir -p /mnt/containers /etc/containers
+          printf '[storage]\ndriver = "overlay"\nrunroot = "/run/containers/storage"\ngraphroot = "/mnt/containers"\n' | sudo tee /etc/containers/storage.conf > /dev/null
+          df -h /mnt
+
+      - name: Build
+        run: sudo --preserve-env=FEATURES,BUILD_MODE,EXTRA_CMDLINE,MYOSC_VERSION ./build.sh image
+
+      # The checks expect the firmware and tool paths of Fedora, so they run in a Fedora container with the
+      # runner's KVM device. The console log is not kept: it holds what the checks typed.
+      - name: Check the booted image
+        run: |
+          source config/image.conf
+          sudo podman run --rm --device /dev/kvm --security-opt label=disable \
+            --volume "$PWD:/repo" --workdir /repo --env VARIANT=custom --env MYOSC_VERSION \
+            "registry.fedoraproject.org/fedora:$FEDORA_RELEASE" sh -c '
+              dnf5 --assumeyes --setopt=install_weak_deps=False install \
+                qemu-system-x86-core edk2-ovmf swtpm openssl python3 just procps-ng util-linux > /dev/null
+              just check-boot'

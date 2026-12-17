@@ -50,7 +50,8 @@ mechanism in general terms.
 - Say in the PR what you did not build or boot. A change to boot, verity, the data partition, `/etc`, SELinux or the
   update path needs a qemu boot (`just vm fresh`) to be called done; without one, state that it is untested at runtime.
   A full build takes close to an hour on a CI runner, so CI does not build on pull requests: `check` runs lint and
-  tests, `release` builds on a tag.
+  tests, `release` builds on a tag. `boot` builds a small image and runs `check-boot` in qemu when started by hand or
+  when a pull request gets the label `boot-test`; use it for the changes named above.
 - Do not write `docs/` content unless asked; durable explanations go here or in `README.md`.
 
 ## Repository map
@@ -76,7 +77,8 @@ config/repos/        third-party dnf repositories used at build time
 config/trust/        the public manifest keyring (manifest-keyring.pgp) baked into every image
 tests/               one `*.test.sh` per behaviour; real behaviour, stubs only at the system edge
 tests/vm/            checks on a booted image: check-boot.sh drives the VM, scenarios/ holds one file per scenario
-.github/workflows/   check.yml (lint and tests on PRs), release.yml (build, sign and publish on a tag)
+.github/workflows/   check.yml (lint and tests on PRs), release.yml (build, sign and publish on a tag),
+                     boot.yml (build and boot in qemu; by hand or with the label `boot-test`)
 keys/, out/          gitignored: signing keys, build output
 ```
 
