@@ -8,7 +8,15 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/bin" "$WORK/health" "$WORK/libexec"
-cp config/features/base/rootfs/usr/libexec/myosc/health-check "$WORK/libexec/"
+cp config/features/base/rootfs/usr/libexec/myosc/{health-check,data-mount.sh} "$WORK/libexec/"
+
+# A Btrfs source may use the kernel device name instead of the device-mapper symlink.
+# shellcheck source=config/features/base/rootfs/usr/libexec/myosc/data-mount.sh
+source "$WORK/libexec/data-mount.sh"
+touch "$WORK/dm-1" "$WORK/dm-2"
+ln -s dm-1 "$WORK/data"
+is_mapping_source "$WORK/dm-1[/var]" "$WORK/data"
+if is_mapping_source "$WORK/dm-2[/var]" "$WORK/data"; then exit 1; fi
 
 # The mounts are lines of "<target> <fstype> <source> <options>" in $STUB_MOUNTS.
 cat > "$WORK/bin/findmnt" << 'STUB'
@@ -41,6 +49,10 @@ cat > "$WORK/bin/getenforce" << 'STUB'
 #!/usr/bin/env bash
 echo "$STUB_SELINUX"
 STUB
+cat > "$WORK/libexec/data-device" << 'STUB'
+#!/usr/bin/env bash
+[ -z "${STUB_NOT_LUKS:-}" ]
+STUB
 cat > "$WORK/libexec/esp-check" << 'STUB'
 #!/usr/bin/env bash
 [ -z "${STUB_WRONG_ESP:-}" ]
@@ -52,6 +64,7 @@ CHECK=$WORK/libexec/health-check
 mounts() {
     cat > "$WORK/mounts" << 'MOUNTS'
 / erofs /dev/mapper/root ro,relatime
+/efi vfat /dev/fixture rw,noatime
 /var btrfs /dev/mapper/data[/var] rw,noatime
 /home btrfs /dev/mapper/data[/home] rw,noatime
 /srv btrfs /dev/mapper/data[/srv] rw,noatime
@@ -102,5 +115,12 @@ STUB_VERITY="" assert_unhealthy "no verity device"
 STUB_VERITY=corrupted assert_unhealthy "a corrupted verity device"
 STUB_SELINUX=Permissive assert_unhealthy "SELinux not enforcing"
 STUB_WRONG_ESP=1 assert_unhealthy "another boot partition"
+STUB_NOT_LUKS=yes assert_unhealthy 'unverified encryption'
+for target in /var /home /srv /.etc /etc /efi; do
+    mounts
+    sed -i "\\|^$target |s/ rw,/ ro,/" "$WORK/mounts"
+    assert_unhealthy "read-only $target"
+done
+mounts
 assert_healthy "the checks recover"
 echo "health-check: ok"

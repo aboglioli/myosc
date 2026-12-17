@@ -368,7 +368,8 @@ A new version boots with three tries. `myosc-health.service` runs the base check
 `/usr/lib/myosc/health.d` or `/etc/myosc/health.d`) before `boot-complete.target`; only when they pass does
 `systemd-bless-boot` mark the entry good. The base checks are: the root is the verified, read-only verity device,
 `/var`, `/home`, `/srv` and the `/etc` layers are on the encrypted data volume, `/etc` is the overlay, `/efi` is the
-boot partition and SELinux enforces.
+boot partition and SELinux enforces. The check also requires writable state, overlay and ESP mounts and
+verifies that the data mapping is LUKS2.
 
 An unhealthy boot is not marked good, and systemd-boot returns to the previous entry once the tries are used up,
 but a try is only used by a restart. A host nobody watches opts in to restarting by itself with

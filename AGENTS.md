@@ -499,6 +499,9 @@ When a lesson from one applies to the other, port it and say so in the commit.
   uplink by UUID and refuse to delete profiles by display name.
 - **Subordinate ID ranges are appended, never rewritten.** Files of existing containers are owned by IDs of the
   first range.
+- **Mount sources can be aliases.** Btrfs may report the kernel dm node rather than its mapper symlink after
+  a multi-device reboot. Use `libexec/myosc/data-mount.sh` to compare the underlying node, and still require
+  the correct subvolume. A matching Btrfs UUID alone cannot distinguish a clone.
 - **Scripts that compute a value in `$(...)` set `shopt -s inherit_errexit`,** and the Containerfile assigns the result
   of `feature-files.sh` to a variable before using it. A failing command substitution inside another command's
   arguments is otherwise ignored, and the build continues with an empty list.
