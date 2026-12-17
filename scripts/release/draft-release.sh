@@ -17,6 +17,12 @@ source "$LIB_DIR/version.sh"
 # shellcheck source=github-release.sh
 source "$SCRIPT_DIR/github-release.sh"
 
+require_no_files() {
+    local tag=$1 files
+    files=$(release_assets "$tag")
+    [ -z "$files" ] || fatal "Release $tag is already published: cut a new version instead"
+}
+
 main() {
     local tag=${1:?usage: draft-release.sh <tag>} state prerelease=false
     validate_version "$tag"
@@ -31,12 +37,6 @@ main() {
             ;;
         missing) gh release create "$tag" --title "$tag" --notes "" --draft --prerelease="$prerelease" ;;
     esac
-}
-
-require_no_files() {
-    local tag=$1 files
-    files=$(release_assets "$tag")
-    [ -z "$files" ] || fatal "Release $tag is already published: cut a new version instead"
 }
 
 main "$@"

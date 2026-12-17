@@ -45,31 +45,6 @@ readonly USAGE='usage: stage-release.sh <artifacts-dir> <release-dir> <version>'
 workdir=
 staging=
 
-main() {
-    [ "$#" -eq 3 ] || fatal "$USAGE"
-    local artifacts=$1 release=$2 version=$3 root_hash zstd_level
-
-    validate_version "$version"
-    require_empty_directory "$release"
-    zstd_level=$(release_zstd_level)
-    workdir=$(mktemp -d)
-    trap remove_private_directories EXIT
-
-    require_artifacts "$artifacts" "$version"
-    root_hash=$(read_root_hash "$artifacts/root.hash")
-    verify_build "$artifacts" "$version" "$root_hash" "$workdir"
-
-    mkdir -p "$(dirname "$release")"
-    staging=$(mktemp -d "$(dirname "$release")/.staging.XXXXXX")
-    stage_update_files "$artifacts" "$staging" "$version" "$root_hash" "$zstd_level"
-    stage_install_image "$artifacts" "$staging" "$version" "$zstd_level"
-    stage_metadata "$artifacts" "$staging" "$version"
-    write_checksums "$staging"
-
-    verify_release "$staging"
-    publish_staged_files "$staging" "$release"
-}
-
 remove_private_directories() {
     rm -rf -- "$workdir" "$staging"
 }
@@ -314,6 +289,31 @@ verify_parts() {
 publish_staged_files() {
     local staging=$1 release=$2
     mv -T -- "$staging" "$release"
+}
+
+main() {
+    [ "$#" -eq 3 ] || fatal "$USAGE"
+    local artifacts=$1 release=$2 version=$3 root_hash zstd_level
+
+    validate_version "$version"
+    require_empty_directory "$release"
+    zstd_level=$(release_zstd_level)
+    workdir=$(mktemp -d)
+    trap remove_private_directories EXIT
+
+    require_artifacts "$artifacts" "$version"
+    root_hash=$(read_root_hash "$artifacts/root.hash")
+    verify_build "$artifacts" "$version" "$root_hash" "$workdir"
+
+    mkdir -p "$(dirname "$release")"
+    staging=$(mktemp -d "$(dirname "$release")/.staging.XXXXXX")
+    stage_update_files "$artifacts" "$staging" "$version" "$root_hash" "$zstd_level"
+    stage_install_image "$artifacts" "$staging" "$version" "$zstd_level"
+    stage_metadata "$artifacts" "$staging" "$version"
+    write_checksums "$staging"
+
+    verify_release "$staging"
+    publish_staged_files "$staging" "$release"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi

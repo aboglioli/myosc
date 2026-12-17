@@ -48,32 +48,6 @@ WORK=
 # Checks that passed so far, counted by pass.
 passed=0
 
-main() {
-    local scenario=${1:-all}
-    case $scenario in
-        all | tpm | passphrase) [ "$#" -le 1 ] || fail "$USAGE" ;;
-        update) [ "$#" -eq 2 ] || fail "$USAGE" ;;
-        *) fail "$USAGE" ;;
-    esac
-    require_tools "$scenario"
-    stop_vm
-    rm -f "$SOCKET.log"
-    trap cleanup EXIT
-    mkdir -p out
-    WORK=$(mktemp -d "$PWD/out/.$VM_NAME.XXXXXX")
-
-    case $scenario in
-        tpm) check_tpm ;;
-        passphrase) check_passphrase ;;
-        update) check_update "$2" ;;
-        all)
-            check_tpm
-            check_passphrase
-            ;;
-    esac
-    echo "check-boot: $passed checks passed"
-}
-
 require_tools() {
     local tool
     local -a tools=(qemu-system-x86_64 python3)
@@ -190,6 +164,32 @@ check_sealed_host() {
     check_bootstrap_key_retired
     guest "the checklist no longer asks to seal" '! myosc provision > /tmp/steps; ! grep --quiet "\[todo\].*data-seal" /tmp/steps && grep --quiet root-lock /tmp/steps'
     guest "the security check finds only the open root account" '! myosc security-check > /tmp/security 2>&1; [ "$(grep --count ^FAIL /tmp/security)" -eq 1 ] && grep --quiet "^FAIL  root" /tmp/security'
+}
+
+main() {
+    local scenario=${1:-all}
+    case $scenario in
+        all | tpm | passphrase) [ "$#" -le 1 ] || fail "$USAGE" ;;
+        update) [ "$#" -eq 2 ] || fail "$USAGE" ;;
+        *) fail "$USAGE" ;;
+    esac
+    require_tools "$scenario"
+    stop_vm
+    rm -f "$SOCKET.log"
+    trap cleanup EXIT
+    mkdir -p out
+    WORK=$(mktemp -d "$PWD/out/.$VM_NAME.XXXXXX")
+
+    case $scenario in
+        tpm) check_tpm ;;
+        passphrase) check_passphrase ;;
+        update) check_update "$2" ;;
+        all)
+            check_tpm
+            check_passphrase
+            ;;
+    esac
+    echo "check-boot: $passed checks passed"
 }
 
 main "$@"

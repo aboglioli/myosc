@@ -167,10 +167,10 @@ not reformat a script you are not otherwise changing.
 2. `set -euo pipefail` and `shopt -s inherit_errexit`.
 3. Libraries, each sourced relative to the script (`$(dirname "${BASH_SOURCE[0]}")`), with a `# shellcheck source=` hint.
 4. Constants and inputs, `readonly`, resolved **once**. Functions below read these, never the environment again.
-5. `main`, first, reading like a recipe: one line per step, in the order things happen. Someone who reads only
+5. The steps, in the order `main` calls them; a small helper before the first step that uses it.
+6. `main`, last, reading like a recipe: one line per step, in the order things happen. Someone who reads only
    `main` must see what is checked, what is changed and where the point of no return is.
-6. The steps, in the order `main` calls them; small helpers after the step that uses them.
-7. The invocation, last: `main "$@"`.
+7. The invocation, after it: `main "$@"`.
 
 A script with distinct phases names them in `main` and in section comments (`stage-release.sh`: verify the build,
 stage, verify the release; `install-to-disk.sh`: choose, check, confirm, write and verify). Keep checking and

@@ -68,20 +68,6 @@ readonly INITRD_ZSTD_LEVEL=${INITRD_ZSTD_LEVEL:-}
 # The directory an image is exported into before it becomes OUTPUT_DIR; removed when the build stops early.
 building_dir=
 
-main() {
-    local command=${1:-}
-    validate_version "$VERSION"
-    case $command in
-        keys) create_keys ;;
-        rootfs | kernel-modules | initrd | sealed-root)
-            create_keys
-            podman_build "$command" --tag "$IMAGE_NAME-$VARIANT-$command"
-            ;;
-        image) build_image ;;
-        *) usage ;;
-    esac
-}
-
 usage() {
     sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
@@ -208,6 +194,20 @@ podman_build() {
     podman build --security-opt label=disable \
         "${image_identity[@]}" "${provenance[@]}" "${compression[@]}" "${keys_and_cache[@]}" \
         --target "$target" "$@" .
+}
+
+main() {
+    local command=${1:-}
+    validate_version "$VERSION"
+    case $command in
+        keys) create_keys ;;
+        rootfs | kernel-modules | initrd | sealed-root)
+            create_keys
+            podman_build "$command" --tag "$IMAGE_NAME-$VARIANT-$command"
+            ;;
+        image) build_image ;;
+        *) usage ;;
+    esac
 }
 
 main "$@"

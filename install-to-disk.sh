@@ -38,47 +38,6 @@ IMAGE_FILES=()
 SNAPSHOT=
 SNAPSHOT_MANIFEST=
 
-main() {
-    local trust_mode=signed device requested_image image_bytes identity
-    while [ "${1:-}" = --unverified ]; do
-        trust_mode=unverified
-        shift
-    done
-    { [ "$#" -ge 1 ] && [ "$#" -le 2 ]; } || fatal "$USAGE"
-    device=$1
-    requested_image=${2:-}
-    [ -n "$requested_image" ] || trust_mode=local-build
-    trap remove_snapshot EXIT
-
-    # 1. Choose the image. Each trust mode is its own branch; none falls back to another.
-    case $trust_mode in
-        local-build) select_local_build ;;
-        unverified) select_unverified_image "$requested_image" ;;
-        signed) select_signed_image "$requested_image" ;;
-    esac
-
-    # 2. Check the image and the device. Nothing is written yet.
-    require_idle_whole_disk "$device"
-    [ -n "$SNAPSHOT" ] || create_snapshot "${IMAGE_FILES[0]}"
-    create_disk_copy
-    image_bytes=$(stat -c %s "$SNAPSHOT/disk.raw")
-    verify_disk_layout "$SNAPSHOT/disk.raw" "$image_bytes"
-    require_capacity "$device" "$image_bytes"
-
-    # 3. Ask, then check the device again: the answer can take long, and a disk can be swapped meanwhile.
-    identity=$(read_device_identity "$device")
-    confirm_erase "$device"
-    require_idle_whole_disk "$device"
-    require_same_device "$device" "$identity"
-    require_capacity "$device" "$image_bytes"
-
-    # 4. Write, then prove the device holds the image and the image is still the verified one.
-    write_image "$device"
-    verify_written_disk "$device" "$image_bytes"
-    [ "$trust_mode" != signed ] || verify_checksums "$SNAPSHOT_MANIFEST"
-    echo "Wrote ${IMAGE_FILES[0]##*/} to $device and verified it."
-}
-
 remove_snapshot() {
     [ -z "$SNAPSHOT" ] || rm -rf -- "$SNAPSHOT"
 }
@@ -410,6 +369,47 @@ verify_written_disk() {
 
 is_block_device() {
     [ -b "$1" ]
+}
+
+main() {
+    local trust_mode=signed device requested_image image_bytes identity
+    while [ "${1:-}" = --unverified ]; do
+        trust_mode=unverified
+        shift
+    done
+    { [ "$#" -ge 1 ] && [ "$#" -le 2 ]; } || fatal "$USAGE"
+    device=$1
+    requested_image=${2:-}
+    [ -n "$requested_image" ] || trust_mode=local-build
+    trap remove_snapshot EXIT
+
+    # 1. Choose the image. Each trust mode is its own branch; none falls back to another.
+    case $trust_mode in
+        local-build) select_local_build ;;
+        unverified) select_unverified_image "$requested_image" ;;
+        signed) select_signed_image "$requested_image" ;;
+    esac
+
+    # 2. Check the image and the device. Nothing is written yet.
+    require_idle_whole_disk "$device"
+    [ -n "$SNAPSHOT" ] || create_snapshot "${IMAGE_FILES[0]}"
+    create_disk_copy
+    image_bytes=$(stat -c %s "$SNAPSHOT/disk.raw")
+    verify_disk_layout "$SNAPSHOT/disk.raw" "$image_bytes"
+    require_capacity "$device" "$image_bytes"
+
+    # 3. Ask, then check the device again: the answer can take long, and a disk can be swapped meanwhile.
+    identity=$(read_device_identity "$device")
+    confirm_erase "$device"
+    require_idle_whole_disk "$device"
+    require_same_device "$device" "$identity"
+    require_capacity "$device" "$image_bytes"
+
+    # 4. Write, then prove the device holds the image and the image is still the verified one.
+    write_image "$device"
+    verify_written_disk "$device" "$image_bytes"
+    [ "$trust_mode" != signed ] || verify_checksums "$SNAPSHOT_MANIFEST"
+    echo "Wrote ${IMAGE_FILES[0]##*/} to $device and verified it."
 }
 
 # Sourcing the file defines the functions without installing, which is how the tests reach them.

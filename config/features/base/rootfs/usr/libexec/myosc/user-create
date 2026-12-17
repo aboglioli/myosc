@@ -18,32 +18,6 @@ source "$LIBEXEC/data-mount.sh"
 
 die() { echo "myosc: $*" >&2; exit 1; }
 
-main() {
-    local name=${1:-} role=${2:-admin} storage=${3:-classic} groups='' uid
-    { [ "$#" -ge 1 ] && [ "$#" -le 3 ]; } || die 'usage: user-create <name> [admin|user] [classic|homed]'
-    "$LIBEXEC/user-guard" name-valid "$name"
-    case $role in admin|user) ;; *) die "'$role' is not a role: admin or user" ;; esac
-    case $storage in classic|homed) ;; *) die "'$storage' is not classic or homed" ;; esac
-    exec 8> "$ACCOUNT_LOCK"
-    flock 8
-    require_unused_name "$name"
-    if [ "$role" = admin ]; then groups=$(read_admin_groups); fi
-    if [ "$storage" = homed ]; then
-        uid=$(find_home_uid)
-        create_encrypted_home "$name" "$groups" "$uid"
-        [ "$(id -u "$name")" = "$uid" ] || die 'homed UID does not match the new account'
-    else
-        useradd --create-home ${groups:+--groups "$groups"} "$name"
-        uid=$(id -u "$name")
-        has_state "$uid" && die "$name is still locked: review retained container state for UID $uid before granting access"
-        passwd "$name" || die "$name remains locked; verify its identity and groups before running 'passwd $name'"
-    fi
-    [ ! -x "$LIBEXEC/container-user-setup" ] || "$LIBEXEC/container-user-setup" "$name"
-    echo "$name can log in on the console. SSH takes no passwords; a locked home needs local activation first."
-    [ "$role" != admin ] || echo "Log in as $name and run 'sudo myosc provision' to see what is left to do."
-    [ ! -x "$LIBEXEC/homebrew-setup" ] || echo "To install Homebrew and its tools, log in as $name and run: sudo myosc homebrew"
-}
-
 require_unused_name() {
     local name=$1 path mount
     if getent passwd "$name" >/dev/null; then
@@ -121,6 +95,32 @@ create_encrypted_home() {
         --storage=luks --disk-size="$size" --fs-type=btrfs --auto-resize-mode=grow \
         --luks-discard=yes --luks-offline-discard=no \
         --luks-extra-mount-options=defcontext=system_u:object_r:user_home_dir_t:s0
+}
+
+main() {
+    local name=${1:-} role=${2:-admin} storage=${3:-classic} groups='' uid
+    { [ "$#" -ge 1 ] && [ "$#" -le 3 ]; } || die 'usage: user-create <name> [admin|user] [classic|homed]'
+    "$LIBEXEC/user-guard" name-valid "$name"
+    case $role in admin|user) ;; *) die "'$role' is not a role: admin or user" ;; esac
+    case $storage in classic|homed) ;; *) die "'$storage' is not classic or homed" ;; esac
+    exec 8> "$ACCOUNT_LOCK"
+    flock 8
+    require_unused_name "$name"
+    if [ "$role" = admin ]; then groups=$(read_admin_groups); fi
+    if [ "$storage" = homed ]; then
+        uid=$(find_home_uid)
+        create_encrypted_home "$name" "$groups" "$uid"
+        [ "$(id -u "$name")" = "$uid" ] || die 'homed UID does not match the new account'
+    else
+        useradd --create-home ${groups:+--groups "$groups"} "$name"
+        uid=$(id -u "$name")
+        has_state "$uid" && die "$name is still locked: review retained container state for UID $uid before granting access"
+        passwd "$name" || die "$name remains locked; verify its identity and groups before running 'passwd $name'"
+    fi
+    [ ! -x "$LIBEXEC/container-user-setup" ] || "$LIBEXEC/container-user-setup" "$name"
+    echo "$name can log in on the console. SSH takes no passwords; a locked home needs local activation first."
+    [ "$role" != admin ] || echo "Log in as $name and run 'sudo myosc provision' to see what is left to do."
+    [ ! -x "$LIBEXEC/homebrew-setup" ] || echo "To install Homebrew and its tools, log in as $name and run: sudo myosc homebrew"
 }
 
 main "$@"
