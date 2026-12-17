@@ -348,12 +348,16 @@ The workflow refuses a tag that is not on `main`, but only those rules stop some
   - A run that stopped before the bootstrap key was removed is finished by running it again with the same
     passphrase. Typing another one enrols it next to the first, and both then open the disk.
   - `myosc security-check` can tell that a passphrase and a recovery key are enrolled, not that you still know them.
-- Data pool: `myosc pool-add <device>` formats a whole disk as a LUKS2 container labelled `data-<N>`, protects it with
+- Data pool: seal the primary volume first. `myosc pool-add <device>` formats a blank, writable whole disk as a LUKS2 container labelled `data-<N>`, protects it with
   a passphrase (and a TPM2 slot when the data volume is sealed to the TPM, proven before the disk is added; next to
   a volume sealed with a passphrase the disk has its passphrase only), then adds it to the btrfs
   pool behind `/var`. At boot the initrd opens every `data-<N>` container it finds with the bootstrap key or the
-  TPM2 slot, without asking anything. Only when the pool is still incomplete does it ask, once, for a passphrase or
-  recovery key for the remaining disks; it waits up to two minutes for the pool to be complete. A disk carrying a `data-<N>` label but another filesystem is closed again.
+  TPM2 slot, without asking anything. Only while incomplete does it request credentials for remaining members.
+  Each answer is tried across them; three consecutive misses exhaust the prompt budget. Its two-minute discovery
+  timeout does not interrupt a console prompt. A mapping with a foreign or unconfirmed filesystem is closed.
+  Each added disk has its own passphrase: the primary recovery key is not automatically enrolled on other disks.
+  Adding capacity does not convert the Btrfs `single` data profile to a mirror. Loss of one member can take
+  the whole system offline. Keep independent backups.
   Disks that do not hold `/var` or `/etc` use an ordinary `/etc/crypttab` entry. `myosc pool-status` lists the pool.
   The unlock step lives in the initrd, so a host needs an update that ships a new UKI before it applies.
 - The ESP is mounted by a generator from the PARTUUID the firmware booted from (`LoaderDevicePartUUID`), so a second

@@ -7,7 +7,7 @@
 # and a failure on one cannot hide the other. A container already backing a mapping is never opened twice.
 # Nothing is configured: the initrd is built once and cannot carry a crypttab, and the host's /etc lives on the
 # pool this script assembles. Each container is tried with the bootstrap key, then the TPM2 slot, and what
-# remains is opened with one passphrase or recovery key typed at the console, asked once for all of them.
+# remains is tried with each passphrase or recovery key typed at the console until ready or out of tries.
 # Nothing is asked while the pool is already complete: a disk that merely carries the label, and that no
 # unattended key opens, is then left alone instead of holding up the boot with a prompt.
 # A container that opens but holds another btrfs filesystem is closed again: only members of this pool stay.
@@ -16,6 +16,7 @@
 #              CRYPTSETUP_ATTACH, ASK_PASSWORD (tool paths, for tests), SYS_BLOCK (sysfs block dir), MAPPER_DIR
 
 set -uo pipefail
+shopt -s inherit_errexit
 
 readonly WAIT_SECONDS=${WAIT_SECONDS:-120}
 readonly PASSPHRASE_ATTEMPTS=${PASSPHRASE_ATTEMPTS:-3}
@@ -30,6 +31,8 @@ declare -A abandoned=()
 declare -a locked=()
 passphrase=
 passphrase_attempts_left=$PASSPHRASE_ATTEMPTS
+# Set once by main after udev identifies the primary, compared for each mapping we opened.
+primary_uuid=
 
 say() {
     echo "myosc: $*"
@@ -55,16 +58,19 @@ candidates() {
 }
 
 pool_uuid() {
-    lsblk --nodeps --raw --noheadings --output UUID "$1" 2> /dev/null
+    local identity
+    identity=$(lsblk --nodeps --raw --noheadings --output FSTYPE,UUID "$1" 2> /dev/null) || return 1
+    [[ $identity =~ ^btrfs\ ([^[:space:]]+)$ ]] || return 1
+    echo "${BASH_REMATCH[1]}"
 }
 
 try_key_then_tpm() {
     local device=$1 name=$2
-    if [ -r "$BOOTSTRAP_KEY" ] && "$CRYPTSETUP_ATTACH" attach "$name" "$device" "$BOOTSTRAP_KEY" luks,discard,headless=yes > /dev/null 2>&1; then
+    if [ -r "$BOOTSTRAP_KEY" ] && "$CRYPTSETUP_ATTACH" attach "$name" "$device" "$BOOTSTRAP_KEY" luks,discard,headless=yes,tries=1 > /dev/null 2>&1; then
         say "$name opened with the bootstrap key"
         return 0
     fi
-    if "$CRYPTSETUP_ATTACH" attach "$name" "$device" - luks,discard,tpm2-device=auto,headless=yes > /dev/null 2>&1; then
+    if "$CRYPTSETUP_ATTACH" attach "$name" "$device" - luks,discard,tpm2-device=auto,headless=yes,tries=1 > /dev/null 2>&1; then
         say "$name opened through the TPM2 slot"
         return 0
     fi
@@ -73,7 +79,7 @@ try_key_then_tpm() {
 
 try_passphrase() {
     local device=$1 name=$2
-    printf '%s' "$passphrase" | cryptsetup open --type luks --allow-discards --key-file=- "$device" "$name" > /dev/null 2>&1
+    printf '%s' "$passphrase" | cryptsetup open --type luks --allow-discards --disable-external-tokens --key-file=- "$device" "$name" > /dev/null 2>&1
 }
 
 ask_passphrase() {
@@ -89,7 +95,10 @@ open_with_passphrase() {
         read -r device name <<< "$entry"
         if try_passphrase "$device" "$name"; then
             say "$name opened with the passphrase"
-            keep_only_pool_members "$name"
+            if keep_only_pool_members "$name"; then
+                # Different disks can have different passphrases. Count consecutive misses, not members.
+                passphrase_attempts_left=$PASSPHRASE_ATTEMPTS
+            fi
         else
             still_locked+=("$entry")
         fi
@@ -98,14 +107,18 @@ open_with_passphrase() {
 }
 
 keep_only_pool_members() {
-    local name=$1 uuid expected
-    udevadm settle
-    expected=$(pool_uuid "$PRIMARY")
-    uuid=$(pool_uuid "$MAPPER_DIR/$name")
-    [ -n "$uuid" ] && [ "$uuid" != "$expected" ] || return 0
-    say "$name holds another filesystem ($uuid), not this pool ($expected): closing it"
-    cryptsetup close "$name" || true
+    local name=$1 uuid attempt
+    for attempt in 1 2 3; do
+        if udevadm settle --timeout=5 && uuid=$(pool_uuid "$MAPPER_DIR/$name"); then
+            [ "$uuid" != "$primary_uuid" ] || return 0
+            break
+        fi
+        [ "$attempt" = 3 ] || sleep 1
+    done
+    say "$name is not a confirmed member of the data pool: closing it"
+    cryptsetup close "$name" || { say "cannot close unverified mapping $name"; exit 1; }
     abandoned[$name]=1
+    return 1
 }
 
 # open_new_candidates: opens what needs no question; what stays closed is left in locked.
@@ -124,7 +137,7 @@ open_new_candidates() {
         open_with_passphrase
     fi
     for name in "${opened[@]}"; do
-        keep_only_pool_members "$name"
+        keep_only_pool_members "$name" || continue
     done
     register_members
 }
@@ -133,6 +146,8 @@ ask_for_locked() {
     local name
     while [ "${#locked[@]}" -gt 0 ] && ask_passphrase; do
         open_with_passphrase
+        register_members
+        pool_is_complete && return 0
     done
     for name in "${locked[@]##* }"; do
         say "$name could not be opened; it is skipped"
@@ -143,8 +158,8 @@ ask_for_locked() {
 }
 
 register_members() {
-    udevadm settle
-    btrfs device scan > /dev/null 2>&1 || true
+    udevadm settle --timeout=5 || say 'udev did not settle before the pool scan'
+    btrfs device scan > /dev/null 2>&1 || say 'pool scan failed; checking readiness'
 }
 
 pool_is_complete() {
@@ -154,6 +169,10 @@ pool_is_complete() {
 main() {
     [ -b "$PRIMARY" ] || [ -e "$PRIMARY" ] || { say "$PRIMARY is not open: unlock the booted disk's data partition first"; exit 1; }
     SECONDS=0
+    until primary_uuid=$(pool_uuid "$PRIMARY"); do
+        [ "$SECONDS" -lt "$WAIT_SECONDS" ] || { say 'cannot identify the primary Btrfs filesystem'; exit 1; }
+        sleep 1
+    done
     while true; do
         open_new_candidates
         pool_is_complete && return 0

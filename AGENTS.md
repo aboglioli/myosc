@@ -443,7 +443,7 @@ These are deliberate; do not "fix" them.
 | `UnifiedKernelImages` built by `ukify` in our pipeline | rule | Distribution kernel-install hooks need a live systemd and `/proc` |
 | `-alpha.N` prereleases | rejected | Partition label limit |
 | zstd level 3 by default | accepted | Time over a few percent of size; configurable |
-| Pool unlock at runtime | untested | `unlock-pool-members` and `pool-add` are covered by stubs only; real dm-crypt, TPM2, a multi-disk boot and members next to a passphrase-sealed volume are unverified |
+| Pool unlock at runtime | partially exercised | Two virtual disks, real dm-crypt and a software TPM have been exercised. Hardware, missing members and additional members next to a passphrase-sealed primary still need qualification |
 | `FEATURES=` builds named `custom` | rule | Never matches a release, so a local experiment can never update itself |
 | Power policy tools such as TLP or `powertop --auto-tune` | declined (carried over from myosi) | `power-profiles-daemon` owns it in the `power` feature; a second tool would fight it |
 | Homebrew installed by a command, not by a boot unit | accepted | The prefix needs an owner, and a boot unit would have to guess which user and run with a SELinux context nobody has booted; `sudo myosc homebrew` runs as the invoking user's own login and is idempotent. Not verified under enforcing SELinux |
@@ -499,6 +499,9 @@ When a lesson from one applies to the other, port it and say so in the commit.
   uplink by UUID and refuse to delete profiles by display name.
 - **Subordinate ID ranges are appended, never rewritten.** Files of existing containers are owned by IDs of the
   first range.
+- **Only a positive Btrfs identity match keeps a newly opened pool mapping.** Retry transient discovery,
+  close unknown and foreign mappings, and stop if closure fails. A successful unlock is not proof of membership.
+  Preserve `single` data allocation; adding a member is not a redundancy or backup operation.
 - **Mount sources can be aliases.** Btrfs may report the kernel dm node rather than its mapper symlink after
   a multi-device reboot. Use `libexec/myosc/data-mount.sh` to compare the underlying node, and still require
   the correct subvolume. A matching Btrfs UUID alone cannot distinguish a clone.
