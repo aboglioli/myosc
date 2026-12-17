@@ -128,7 +128,7 @@ therefore written by the export, straight into the output directory.
   Test fixtures link an EFI application with `ld -mi386pep` and sign it with `sbsign`. Use mtools for offline ESP inspection.
 - **Root hygiene.** `snapshot-factory-etc.sh` moves `/etc` to `/usr/share/factory/etc`, drops what the installation
   leaves there (account-tool backups, `.pwd.lock`, the `brlapi.key` that its package generates at install time, the
-  dnf5 state) and empties `/var`, `/tmp`, `/run`, `/dev`, `/proc` and `/sys`. `check-rootfs.sh` runs right after it
+  dnf5 state) and empties `/var`, `/tmp`, `/run`, `/dev`, `/proc` and `/sys`. `verify-rootfs.sh` runs right after it
   and fails the build if any of that is back, or if a private key, an ssh host key or a machine id was baked in: a
   secret generated at build time would be the same on every host and is published with the release. When a new
   package generates a secret at install time, remove it in `snapshot-factory-etc.sh` and add it to the check.

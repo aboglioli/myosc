@@ -3,7 +3,7 @@
 # state at run time, install-time leftovers, a secret that every host would share, or an /etc that is not empty
 # (it is an overlay of the factory tree at boot).
 #
-# Usage: check-rootfs.sh <root>
+# Usage: verify-rootfs.sh <root>
 
 set -euo pipefail
 
@@ -14,7 +14,7 @@ readonly FORBIDDEN_IN_FACTORY_ETC=(passwd- shadow- group- gshadow- subuid- subgi
 problems=0
 
 report() {
-    echo "check-rootfs: $*" >&2
+    echo "verify-rootfs: $*" >&2
     problems=$((problems + 1))
 }
 
