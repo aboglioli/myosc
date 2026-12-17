@@ -61,8 +61,13 @@ Containerfile           the build, one stage per step; it only wires scripts and
 build.sh                host: creates the keys, runs podman           (./build.sh image)
 vm.sh                   host: boots the selected image in qemu          (./vm.sh fresh)
 plan-partitions.sh      host: previews the partition layout for a disk size
-scripts/                the build steps; each does one thing and documents its inputs at the top
-scripts/lib/            shell libraries the steps source: features, identity, signing keys, build profile, overlays
+scripts/                each does one thing and documents its inputs at the top
+  build/                the steps of the image build, run by the Containerfile and build.sh
+  release/              staging, signing and publishing a release, and its keys
+  check/                static checks of the features and the recipes, run by `just check`
+  lib/                  shell libraries the others source: features, identity, signing keys, build profile, overlays
+tests/                  one test per behaviour, run by `just check`
+  vm/                   the checks on a booted image, run by `just check-boot`
 config/
   image.conf            the image identity: name, architecture, Fedora release, release URL, default features
   features/<name>/      everything one capability adds: packages.txt, packages.verify, rootfs/, kernel-module.sh, cmdline.txt
@@ -163,7 +168,7 @@ Compilers and runtimes belong to `mise` or the `devel` feature, not to Homebrew.
 The `nvidia` feature uses the open kernel modules (Turing and newer GPUs); `nvidia-legacy` uses the proprietary 580
 branch that RPM Fusion keeps as the `-580xx` packages (Maxwell, Pascal and Volta; older Kepler and Fermi GPUs are not
 covered). Each `kernel-module.sh` rebuilds the module from RPM Fusion's source for the exact kernel the root installs,
-and `scripts/sign-kernel-modules.sh` signs it with the boot key. Any other out-of-tree module (ZFS, ...) is one more
+and `scripts/build/sign-kernel-modules.sh` signs it with the boot key. Any other out-of-tree module (ZFS, ...) is one more
 recipe in its own feature directory; see the README there. The kernel only loads signed modules
 (`module.sig_enforce=1`), so enrol `boot.der` on the host before the driver can load. On a host without an NVIDIA GPU
 nothing loads and nothing fails. The kernel command line blacklists `nouveau` and `nova_core` on every host, so a GPU
@@ -289,14 +294,14 @@ restore persistent data separately. Login is still needed for a homed user's con
 signature go to the idle slot and the signed UKI is written last, with three boot tries. `myosc update <version>`
 installs that version instead of the newest, and only a version newer than the running one: going back is
 `myosc rollback`. The command takes nothing else, so no argument can turn verification off. `myosc boot-sync` copies the image's signed systemd-boot to the ESP after an update that changes it. systemd-boot falls
-back to the previous UKI if the new system never boots. `scripts/stage-release.sh` turns the build output
+back to the previous UKI if the new system never boots. `scripts/release/stage-release.sh` turns the build output
 into the files and `SHA256SUMS` the transfers download, and the compressed disk image to install from.
 
 ## Releases
 
 Pushing a tag `YYYY.MM.DD.NN` (`-rc.N` or `-beta.N` for a prerelease; `-alpha.N` does not fit in a partition label)
 runs `.github/workflows/release.yml`. The tag must name a real date and a commit of `main`. It builds every variant
-in parallel with the keys in the repository secrets, stages each with `scripts/stage-release.sh`, uploads them to a
+in parallel with the keys in the repository secrets, stages each with `scripts/release/stage-release.sh`, uploads them to a
 draft release, merges the per-variant manifests into one `SHA256SUMS`, signs it (`SHA256SUMS.gpg`), checks that the
 release holds exactly the files the manifest lists with the checksums it lists, and only then publishes it. A run
 never changes a release that is already published: fix a bad release with a new version.
@@ -328,7 +333,7 @@ Zstd levels are configurable (default 3, see "Build modes"); `EROFS_ZSTD_LEVEL`,
 
 Four secrets are base64 files from `keys/`: `MYOSC_BOOT_KEY` (`boot.key`), `MYOSC_BOOT_CRT` (`boot.crt`),
 `MYOSC_PCR_KEY` (`pcr.key`) and `MYOSC_DATA_KEY` (`data.key`). A release build refuses to create keys: it fails when one
-is missing, and `scripts/restore-keys.sh` checks that they belong together and that the certificate is not about to
+is missing, and `scripts/release/restore-keys.sh` checks that they belong together and that the certificate is not about to
 expire. Set the repository variable `MYOSC_BOOT_FINGERPRINT` to the SHA-256 fingerprint of `boot.crt`
 (`openssl x509 -in keys/boot.crt -noout -fingerprint -sha256`) and `MYOSC_PCR_FINGERPRINT` to the first field of
 `openssl pkey -in keys/pcr.key -pubout -outform DER | sha256sum`. Tag builds require both pins and reject mismatches. A fifth secret, `MYOSC_MANIFEST_KEY`, is the
@@ -339,7 +344,7 @@ base64 --wrap=0 keys/boot.key | gh secret set MYOSC_BOOT_KEY
 base64 --wrap=0 keys/boot.crt | gh secret set MYOSC_BOOT_CRT
 base64 --wrap=0 keys/pcr.key | gh secret set MYOSC_PCR_KEY
 base64 --wrap=0 keys/data.key | gh secret set MYOSC_DATA_KEY
-scripts/generate-manifest-key.sh manifest-key.b64    # once; commits nothing, prints the fingerprint
+scripts/release/generate-manifest-key.sh manifest-key.b64    # once; commits nothing, prints the fingerprint
 gh secret set MYOSC_MANIFEST_KEY < manifest-key.b64 && rm manifest-key.b64
 ```
 

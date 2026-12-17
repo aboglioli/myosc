@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as serv
     server.listen()
     server.settimeout(5)
     for status in [0, 1]:
-        with subprocess.Popen(['scripts/vm-console.py', path, 'answer', 'seal', '3', 'stored:', 'yes'],
+        with subprocess.Popen(['tests/vm/vm-console.py', path, 'answer', 'seal', '3', 'stored:', 'yes'],
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
             conn, _ = server.accept()
             with conn, conn.makefile('rb') as stream:
@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as serv
                 out, err = proc.communicate(timeout=5)
                 assert proc.returncode == status and not out and not err
                 assert not pathlib.Path(path + '.log').exists()
-    with subprocess.Popen(['scripts/vm-console.py', path, 'type', '3', 'passphrase: ', 'example-wrong-value', 'passphrase: ', 'example-sensitive-value'],
+    with subprocess.Popen(['tests/vm/vm-console.py', path, 'type', '3', 'passphrase: ', 'example-wrong-value', 'passphrase: ', 'example-sensitive-value'],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
         conn, _ = server.accept()
         with conn, conn.makefile('rb') as stream:

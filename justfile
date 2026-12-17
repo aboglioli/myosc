@@ -37,17 +37,17 @@ release version:
     set -euo pipefail
     source config/image.conf
     variant=${VARIANT:-$DEFAULT_VARIANT}
-    scripts/stage-release.sh "out/builds/$variant/$1" "out/releases/$variant/$1" "$1"
+    scripts/release/stage-release.sh "out/builds/$variant/$1" "out/releases/$variant/$1" "$1"
 
 # Lint the scripts, validate the features and run the tests; needs no build.
 check: lint features test
 
 lint:
-    scripts/check-recipes.sh
-    shellcheck -S style *.sh scripts/*.sh scripts/lib/*.sh tests/*.sh config/features/*/rootfs/usr/libexec/*/* config/initrd/rootfs/usr/libexec/*/* config/features/*/rootfs/usr/bin/* config/features/*/rootfs/usr/lib/systemd/system-generators/*
+    scripts/check/check-recipes.sh
+    shellcheck -S style *.sh scripts/*/*.sh tests/*.sh tests/vm/*.sh tests/vm/scenarios/*.sh config/features/*/rootfs/usr/libexec/*/* config/initrd/rootfs/usr/libexec/*/* config/features/*/rootfs/usr/bin/* config/features/*/rootfs/usr/lib/systemd/system-generators/*
 
 features:
-    scripts/check-features.sh
+    scripts/check/check-features.sh
 
 test:
     #!/usr/bin/env bash
@@ -55,9 +55,9 @@ test:
     for test in tests/*.test.sh; do "$test"; done
 
 # Boot the selected image in throwaway VMs and check first boot, sealing and a second boot, with a TPM and
-# without one; takes minutes. A scenario, tpm or passphrase, runs only that one.
+# without one; takes minutes. A scenario (tpm, passphrase, or update <newer-version>) runs only that one.
 check-boot *scenario:
-    scripts/check-boot.sh "$@"
+    tests/vm/check-boot.sh "$@"
 
 # Remove the build output and the local stage images.
 clean:

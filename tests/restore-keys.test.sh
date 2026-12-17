@@ -21,7 +21,7 @@ encoded() {
 }
 
 restore_with() {
-    BOOT_KEY=$1 BOOT_CRT=$2 PCR_KEY=$3 DATA_KEY=$4 scripts/restore-keys.sh "$WORK/keys"
+    BOOT_KEY=$1 BOOT_CRT=$2 PCR_KEY=$3 DATA_KEY=$4 scripts/release/restore-keys.sh "$WORK/keys"
 }
 
 assert_refused() {
@@ -45,7 +45,7 @@ assert_refused "data.key must be 32 bytes" restore_with "$(encoded boot.key)" "$
 assert_refused "BOOT_CRT is not valid base64" restore_with "$(encoded boot.key)" '!!!' "$(encoded pcr.key)" "$(encoded data.key)"
 assert_refused "PCR_KEY is not set" restore_with "$(encoded boot.key)" "$(encoded boot.crt)" "" "$(encoded data.key)"
 assert_refused "not the expected certificate" env BOOT_FINGERPRINT=00:11 BOOT_KEY="$(encoded boot.key)" BOOT_CRT="$(encoded boot.crt)" \
-    PCR_KEY="$(encoded pcr.key)" DATA_KEY="$(encoded data.key)" scripts/restore-keys.sh "$WORK/keys"
+    PCR_KEY="$(encoded pcr.key)" DATA_KEY="$(encoded data.key)" scripts/release/restore-keys.sh "$WORK/keys"
 
 rm -rf "$WORK/keys"
 fingerprint=$(openssl x509 -in "$WORK/boot.crt" -noout -fingerprint -sha256)

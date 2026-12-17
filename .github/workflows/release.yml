@@ -83,9 +83,9 @@ jobs:
           REQUESTED: ${{ inputs.variant }}
         run: |
           if [ "$IS_RELEASE" = true ]; then
-            variants=$(scripts/release-variants.sh all)
+            variants=$(scripts/release/release-variants.sh all)
           else
-            variants=$(scripts/release-variants.sh ${REQUESTED:+"$REQUESTED"})
+            variants=$(scripts/release/release-variants.sh ${REQUESTED:+"$REQUESTED"})
           fi
           echo "variants=$variants" >> "$GITHUB_OUTPUT"
           echo "first_variant=$(jq --raw-output '.[0]' <<< "$variants")" >> "$GITHUB_OUTPUT"
@@ -109,7 +109,7 @@ jobs:
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/draft-release.sh "$GITHUB_REF_NAME"
+        run: scripts/release/draft-release.sh "$GITHUB_REF_NAME"
 
   build:
     needs: [plan, draft]
@@ -146,7 +146,7 @@ jobs:
           MYOSC_REQUIRE_KEYS: '1'
           BOOT_FINGERPRINT: ${{ vars.MYOSC_BOOT_FINGERPRINT }}
           PCR_FINGERPRINT: ${{ vars.MYOSC_PCR_FINGERPRINT }}
-        run: scripts/restore-keys.sh keys
+        run: scripts/release/restore-keys.sh keys
 
       - name: Configure the container storage
         run: |
@@ -166,7 +166,7 @@ jobs:
         run: |
           sudo apt-get install --yes --no-install-recommends cryptsetup-bin fdisk sbsigntool mtools
           sudo chown -R "$(id -u):$(id -g)" out keys
-          scripts/stage-release.sh "out/builds/$VARIANT/$MYOSC_VERSION" release "$MYOSC_VERSION"
+          scripts/release/stage-release.sh "out/builds/$VARIANT/$MYOSC_VERSION" release "$MYOSC_VERSION"
           ls -lh release
 
       - name: Upload the variant to the draft release
@@ -174,7 +174,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FIRST_VARIANT: ${{ needs.plan.outputs.first_variant }}
-        run: scripts/upload-release.sh "$GITHUB_REF_NAME" release "$VARIANT" "$FIRST_VARIANT"
+        run: scripts/release/upload-release.sh "$GITHUB_REF_NAME" release "$VARIANT" "$FIRST_VARIANT"
 
   # Publishing moves "latest", which every installed system follows, so two tags never publish at once.
   publish:
@@ -205,4 +205,4 @@ jobs:
         run: |
           names=$(jq --raw-output '.[]' <<< "$RELEASE_VARIANTS")
           mapfile -t variants <<< "$names"
-          scripts/publish-release.sh "$GITHUB_REF_NAME" manifest "${variants[@]}"
+          scripts/release/publish-release.sh "$GITHUB_REF_NAME" manifest "${variants[@]}"

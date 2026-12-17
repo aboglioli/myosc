@@ -111,7 +111,7 @@ export_artifacts() {
     local image_id=$1 directory=$2
     podman run --rm --security-opt label=disable --network none \
         --volume "$PWD/$directory:/artifacts" \
-        "$image_id" /scripts/export-artifacts.sh /artifacts
+        "$image_id" /scripts/build/export-artifacts.sh /artifacts
 }
 
 create_boot_key() {
@@ -133,7 +133,7 @@ create_pcr_key() {
 
 require_existing_keys() {
     local key
-    [ -s config/trust/manifest-keyring.pgp ] || fatal "config/trust/manifest-keyring.pgp is missing: images could not verify updates (see scripts/generate-manifest-key.sh)"
+    [ -s config/trust/manifest-keyring.pgp ] || fatal "config/trust/manifest-keyring.pgp is missing: images could not verify updates (see scripts/release/generate-manifest-key.sh)"
     for key in boot.key boot.crt pcr.key data.key; do
         [ -f "$KEYS_DIR/$key" ] || fatal "$KEYS_DIR/$key is missing and MYOSC_REQUIRE_KEYS forbids creating keys"
     done

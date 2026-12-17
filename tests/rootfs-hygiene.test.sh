@@ -5,8 +5,8 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-SNAPSHOT=$PWD/scripts/snapshot-factory-etc.sh
-CHECK=$PWD/scripts/check-rootfs.sh
+SNAPSHOT=$PWD/scripts/build/snapshot-factory-etc.sh
+CHECK=$PWD/scripts/build/check-rootfs.sh
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 

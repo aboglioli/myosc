@@ -57,7 +57,7 @@ grep -Fqx -- "FEATURES=$(sed -n 's/^FEATURES="\(.*\)"$/\1/p' config/variants/wor
 PODMAN_LOG=$work/image.log MYOSC_VERSION=2026.01.01.01 ./build.sh image > /dev/null
 grep -Fqx -- image "$work/image.log"
 grep -Fqx -- "sha256:$(printf '%064d' 7)" "$work/image.log.run"
-grep -Fqx -- /scripts/export-artifacts.sh "$work/image.log.run"
+grep -Fqx -- /scripts/build/export-artifacts.sh "$work/image.log.run"
 [ "$(ls -A out/builds/workstation/2026.01.01.01)" = exported ]
 
 if EXPORT_FAILS=1 PODMAN_LOG=$work/failed.log MYOSC_VERSION=2026.01.01.02 ./build.sh image > /dev/null 2>&1; then

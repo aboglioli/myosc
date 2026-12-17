@@ -14,7 +14,7 @@
 #   MYOSC_SECURE_BOOT     yes (default) or no
 #   MYOSC_TPM             yes (default) or no
 #   MYOSC_SERIAL_SOCKET   put the serial console on this unix socket and run in the background, for
-#                         scripts/vm-console.py; default: the console is this terminal
+#                         tests/vm/vm-console.py; default: the console is this terminal
 #   MYOSC_SSH_PORT        port on this machine's loopback that reaches the VM's SSH, default: 2222
 #   MYOSC_VM_NAME         name of the VM, default: vm; each name has its own disk, firmware variables and TPM
 #   MYOSC_EXTRA_DISK      raw image file to attach as a second disk, default: none

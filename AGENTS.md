@@ -42,7 +42,7 @@ mechanism in general terms.
   `actions/checkout`. Keep that in every workflow job.
 - Run `just check` before committing. It runs shellcheck at style level over every script (the CI image has a newer
   shellcheck than most hosts, so patterns like `A && B || C` that your copy accepts can fail CI; write `if`), validates
-  the feature and variant directories (`scripts/check-features.sh`) and runs every `tests/*.test.sh`. It needs no build
+  the feature and variant directories (`scripts/check/check-features.sh`) and runs every `tests/*.test.sh`. It needs no build
   and no root.
 - Workflows are validated with actionlint:
   `podman run --rm --security-opt label=disable --userns=keep-id -v "$PWD:/repo:ro" -w /repo docker.io/rhysd/actionlint:1.7.7`.
@@ -62,7 +62,9 @@ vm.sh                boots the selected image in qemu
 install-to-disk.sh   writes an image to a disk after verifying it
 plan-partitions.sh   previews first-boot partitioning for a disk size
 justfile             developer recipes (build, stage, vm, install, check)
-scripts/             build steps; each documents its inputs, environment and usage at the top
+scripts/build/       steps of the image build, run by the Containerfile; export-artifacts.sh runs after it
+scripts/release/     staging, signing and publishing a release, and its keys
+scripts/check/       static checks of the configuration, run by `just check`
 scripts/lib/         sourced libraries, one subject each (see "Writing scripts" for who owns which rule)
 config/image.conf    image identity: name, architecture, Fedora release, release URL, DEFAULT_VARIANT
 config/variants/     named roles: the feature list of each (workstation, legacy-nvidia)
@@ -73,6 +75,7 @@ config/boot/         loader.conf
 config/repos/        third-party dnf repositories used at build time
 config/trust/        the public manifest keyring (manifest-keyring.pgp) baked into every image
 tests/               one `*.test.sh` per behaviour; real behaviour, stubs only at the system edge
+tests/vm/            checks on a booted image: check-boot.sh drives the VM, scenarios/ holds one file per scenario
 .github/workflows/   check.yml (lint and tests on PRs), release.yml (build, sign and publish on a tag)
 keys/, out/          gitignored: signing keys, build output
 ```
@@ -84,17 +87,17 @@ A feature (`config/features/<name>/`) may hold `packages.txt`, `packages.remove`
 the detail. A variant (`config/variants/<name>.conf`, a `FEATURES="..."` line) is a role: the unit of release,
 naming and updates. `VARIANT=<name> ./build.sh image` builds one. `FEATURES="a b"` instead builds the variant
 `custom`, which no release carries, so it never finds an update. A new capability is a new feature directory; a new
-role is a new variant file. Adding either needs no change to scripts: `scripts/check-features.sh` validates names,
+role is a new variant file. Adding either needs no change to scripts: `scripts/check/check-features.sh` validates names,
 that variants only name existing features, and that two features never ship different contents for the same path.
 
 Placeholders in shipped files are `{{NAME}}` with `NAME` in `IMAGE_NAME VARIANT IMAGE_ARCH RELEASE_URL
-FEDORA_RELEASE VERSION`, filled by `scripts/apply-overlay.sh`; an unresolved `{{UPPERCASE}}` fails the build.
+FEDORA_RELEASE VERSION`, filled by `scripts/build/apply-overlay.sh`; an unresolved `{{UPPERCASE}}` fails the build.
 Lowercase `{{x}}` is left alone because it is a just expression. `@x@` and `%x` forms are not used. Adding a
 placeholder means adding it to `apply-overlay.sh` and to `KNOWN_PLACEHOLDERS` in `check-features.sh`.
 
 ## Build pipeline
 
-`./build.sh image` runs `podman build --target image`, then `scripts/export-artifacts.sh` in a container of that
+`./build.sh image` runs `podman build --target image`, then `scripts/build/export-artifacts.sh` in a container of that
 image with the output directory mounted. Stages: `toolbox` (tools and repos), `feature-definitions`,
 `kernel-modules`, `rootfs`, `initrd`, `sealed-root`, `image`. `./build.sh rootfs` (or `kernel-modules`, `initrd`,
 `sealed-root`) stops at a stage and tags a local image for inspection.
@@ -121,7 +124,7 @@ therefore written by the export, straight into the output directory.
 - **Seal.** `seal-root.sh` makes the erofs and verity tree; `sign-root-hash.sh` signs the root hash; `build-uki.sh`
   pins the hash on the command line of the signed UKI. `stage-release.sh` re-checks that the UKI pins the root hash it
   is about to publish, that the UKI's identity and signer are the expected ones, and that root, verity tree, signature
-  and disk image belong together. `scripts/uki-section.py` reads PE metadata; only `sbverify` authenticates the payload.
+  and disk image belong together. `scripts/release/uki-section.py` reads PE metadata; only `sbverify` authenticates the payload.
   Test fixtures link an EFI application with `ld -mi386pep` and sign it with `sbsign`. Use mtools for offline ESP inspection.
 - **Root hygiene.** `snapshot-factory-etc.sh` moves `/etc` to `/usr/share/factory/etc`, drops what the installation
   leaves there (account-tool backups, `.pwd.lock`, the `brlapi.key` that its package generates at install time, the
@@ -223,6 +226,9 @@ inputs, not the locals of its caller.
 - A producer and the check of its product stay independent. `stage-release.sh` and the installer each have their
   own code for the sequence of image parts, and tests compute expected values with other tools than the code under
   test. Sharing would let one mistake approve itself.
+- A script lives where it is used: `build/`, `release/` or `check/`. A library used by one of them stays beside its
+  users (`release/github-release.sh`); `lib/` is for rules that several of them, or the entry points, share. `lib/` is
+  copied into the first build stage, so a change there rebuilds everything: nothing the build does not need goes in it.
 - Trees do not share files: `scripts/lib` exists only on the build host and in the build container, the initrd has
   only bash builtins, and the shipped commands in `libexec` see neither. Commands of one tree may share a sourced
   file that ships beside them, found relative to the script, never through `PATH`, `/etc` or the working directory.
@@ -237,7 +243,7 @@ inputs, not the locals of its caller.
 | Image name, variant, artifact names, selecting a local build | `lib/image-identity.sh` | `build.sh`, `vm.sh`, the installer, `plan-partitions.sh`, `stage-release.sh`, the build steps |
 | Version format | `lib/version.sh` | `build.sh`, the release scripts |
 | Compression levels | `lib/build-profile.sh` | the build steps, `stage-release.sh` |
-| State of a GitHub release | `lib/github-release.sh` | `draft-release.sh`, `upload-release.sh`, `publish-release.sh` |
+| State of a GitHub release | `release/github-release.sh` | `draft-release.sh`, `upload-release.sh`, `publish-release.sh` |
 | EFI variable paths and the PARTUUID pattern | `libexec/myosc/efi-constants.sh` (shipped by `base`) | the ESP mount generator, `esp-check`, `health-failed`, `security-check`, and `check-boot.sh` on the build host |
 
 `KEYS_IDENTITY` in `build.sh` is deliberately not a fingerprint from the library: it is a cache key over all public
@@ -374,20 +380,20 @@ with `set positional-arguments`. Rules:
 - Keys in `keys/` (gitignored): `boot.key`/`boot.crt` (Secure Boot, UKI, modules), `pcr.key` (signed TPM policy),
   `data.key` (bootstrap LUKS key). `build.sh keys` creates missing ones for local builds. Release builds set
   `MYOSC_REQUIRE_KEYS=1` and fail instead of creating any, because a release signed by new keys would orphan every host.
-  `scripts/restore-keys.sh` rebuilds `keys/` from CI secrets and validates that they belong together.
-- The update manifest has its own key (`scripts/generate-manifest-key.sh`; public half committed as
+  `scripts/release/restore-keys.sh` rebuilds `keys/` from CI secrets and validates that they belong together.
+- The update manifest has its own key (`scripts/release/generate-manifest-key.sh`; public half committed as
   `config/trust/manifest-keyring.pgp`, private half in the secret `MYOSC_MANIFEST_KEY`). The generator refuses to
   overwrite the keyring: replacing it in one step strands every installed host. Rotation needs an image that trusts
   both keys first.
 - Release workflow (`release.yml`): a tag `YYYY.MM.DD.NN` or `-rc.N` / `-beta.N` starts it. `plan` runs checks and
   validates the tag with a read-only token; `draft` is the only job before the builds that may write, and creates the
   **draft** release after checking the tag is a commit of `main`; `build` is a matrix over `config/variants` and
-  uploads each variant with `scripts/upload-release.sh`, which compares the digests GitHub reports; `publish` runs
-  `scripts/publish-release.sh`, serialized across runs: it merges the manifests, signs `SHA256SUMS`, checks that the
+  uploads each variant with `scripts/release/upload-release.sh`, which compares the digests GitHub reports; `publish` runs
+  `scripts/release/publish-release.sh`, serialized across runs: it merges the manifests, signs `SHA256SUMS`, checks that the
   release holds exactly the listed files with the listed digests, publishes, and sets `latest` on the highest stable
   tag. The token is passed to the steps that need it, never job-wide. Only a push event on a tag publishes; a manual
   run builds one variant with throwaway keys and uploads nothing.
-- Every script that changes a release goes through `scripts/lib/github-release.sh` and refuses a release that is not
+- Every script that changes a release goes through `scripts/release/github-release.sh` and refuses a release that is not
   a draft. A published release is never edited: installed hosts may already have read its manifest.
 - `systemd` and `sort -V` order `X.NN-rc.1` **after** `X.NN`. A candidate takes a lower `NN` than its release.
 - Actions are pinned to commit SHAs and `actionlint` runs in `check.yml`. Branch protection and the tag ruleset are
@@ -408,7 +414,10 @@ and stubs only for tools that need privileges or hardware (`rpm`, `getent`, `pas
 test with every behaviour change. Test names read like sentences. Shared helpers do not
 live in helper files; keep them in the test that uses them.
 
-What no `tests/*.test.sh` covers: anything that needs a boot. `scripts/check-boot.sh` covers part of that (see the rules for boot below).
+The scenarios in `tests/vm/scenarios/` are parts of `check-boot.sh`, not tests of their own. Each holds one function
+named after its argument, then the steps only it needs. What drives the VM or is checked by several lives in the runner.
+
+What no `tests/*.test.sh` covers: anything that needs a boot. `tests/vm/check-boot.sh` covers part of that (see the rules for boot below).
 Nothing covers the recovery key typed at the boot prompt, real firmware, TPMs and GPUs, or the release workflow on a
 runner. Do not claim these work; say they were not exercised.
 
@@ -497,7 +506,7 @@ When a lesson from one applies to the other, port it and say so in the commit.
   stays zero, and sealing cannot be tested.
 - **`esp-check` proves three things:** `/efi` is the partition the firmware booted, that partition is on the disk of
   the running root, and its PARTUUID is unique among attached disks. Every command that writes to the ESP runs it.
-- **Operator commands that take arguments are scripts in `libexec`, called with `"$@"`.** `scripts/check-recipes.sh`
+- **Operator commands that take arguments are scripts in `libexec`, called with `"$@"`.** `scripts/check/check-recipes.sh`
   fails `just check` when a recipe interpolates one of its parameters, and when the shipped recipe files do not parse
   together.
 - **`myosc update` accepts a version and nothing else.** Passing arbitrary options through to `systemd-sysupdate`
@@ -527,7 +536,7 @@ When a lesson from one applies to the other, port it and say so in the commit.
   partition type, keeps it after a failure, and refuses to install that version again. `update` runs `vacuum`
   first, and repart, which no longer recognizes the slot, may exit with 1 in the initrd and in the real root.
 - **Interactive console exchanges are never logged**, even on failures. They include recovery material.
-- **`scripts/check-boot.sh` is the runtime proof** for boot, unlock, `/etc`, health and provisioning changes. State in
+- **`tests/vm/check-boot.sh` is the runtime proof** for boot, unlock, `/etc`, health and provisioning changes. State in
   the pull request whether it ran. It boots one VM with a software TPM and one without a TPM, sealed with a
   passphrase typed at the second boot after a wrong one. The first VM has a homed administrator and a two-disk pool.
   `check-boot.sh update <newer-version>` is the proof for the update path and needs two builds with the same keys. Only
