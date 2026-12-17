@@ -68,6 +68,7 @@ WHEEL='' EXTRA=yes SUDO_USER=jane expect_ok can-lock-root
 WHEEL='' EXTRA=yes SUDO_USER=other expect_refused can-forget jane
 WHEEL=alice EXTRA=yes SUDO_USER=other expect_ok can-forget alice
 WHEEL=alice EXTRA=yes HOME_SHELL=/usr/sbin/nologin SUDO_USER=other expect_refused can-forget alice
+WHEEL='' EXTRA=yes HOME_STATE=dirty SUDO_USER=jane expect_ok can-lock-root
 WHEEL=alice EXTRA=yes HOME_STATE=absent SUDO_USER=other expect_refused can-forget alice
 WHEEL=alice EXTRA=yes HOME_LOCKED=true SUDO_USER=other expect_refused can-forget alice
 echo "user-guard: ok"

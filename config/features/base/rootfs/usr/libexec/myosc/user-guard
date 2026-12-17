@@ -93,8 +93,9 @@ read_eligible() {
         if [ "$storage" = homed ]; then
             read -r machine < "$MACHINE_ID_FILE" || die 'cannot read machine identity'
             # While inactive NSS advertises a fallback shell, not the actual shell used after activation.
+            # A home that was open when the power failed is "dirty" until its next login, which still works.
             shell=$(homectl inspect "$user" --json=short | jq -r --argjson now "$now" --arg machine "$machine" '
-                if (.status[$machine].state | IN("active", "inactive", "lingering")) and
+                if (.status[$machine].state | IN("active", "inactive", "dirty", "lingering")) and
                    .locked != true and (.notBeforeUSec // 0) <= ($now * 1000000) and
                    (.notAfterUSec == null or .notAfterUSec > ($now * 1000000)) and
                    any(.privileged.hashedPassword[]?; startswith("$"))
