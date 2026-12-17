@@ -222,7 +222,7 @@ and `/etc/myosc/just` is imported, so a feature adds recipes by shipping a file.
 
 | Group | Recipes |
 |---|---|
-| update | `update`, `check-update`, `versions`, `status`, `rollback`, `boot-sync`, `vacuum` |
+| update | `update`, `check-update`, `versions`, `status`, `health`, `rollback`, `boot-sync`, `vacuum` |
 | users | `user-create`, `user-forget`, `root-lock`, `provision` |
 | containers | `container-user-setup` (with the `containers` feature) |
 | security | `secure-boot`, `verity`, `security-check`, `data-seal`, `pool-add`, `pool-status`, `enroll-keys` |
@@ -418,7 +418,7 @@ A new version boots with three tries. `myosc-health.service` runs the base check
 `systemd-bless-boot` mark the entry good. The base checks are: the root is the verified, read-only verity device,
 `/var`, `/home`, `/srv` and the `/etc` layers are on the encrypted data volume, `/etc` is the overlay, `/efi` is the
 boot partition and SELinux enforces. The check also requires writable state, overlay and ESP mounts and
-verifies that the data mapping is LUKS2.
+verifies that the data mapping is LUKS2. `sudo myosc health` runs the same checks at any time and only reports.
 
 An unhealthy boot is not marked good, and systemd-boot returns to the previous entry once the tries are used up,
 but a try is only used by a restart. A host nobody watches opts in to restarting by itself with

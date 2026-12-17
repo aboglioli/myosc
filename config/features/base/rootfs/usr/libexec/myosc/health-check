@@ -5,9 +5,11 @@
 #
 # The base checks are built in: the root is the read-only sealed image on a verified dm-verity device, the
 # state is mounted from the unlocked data volume with /etc as its overlay, /efi is the partition this system
-# booted from, and SELinux enforces. A check that cannot be carried out fails. Features and hosts add executables to the health directories; each must
-# exit 0 when the system does what its role requires (for example: the management service answers
-# locally). A check must not depend on a remote service.
+# booted from, and SELinux enforces. A check that cannot be carried out fails. Features and hosts add
+# executables to the health directories; each must exit 0 when the system does what its role requires (for
+# example: the management service answers locally). A check must not depend on a remote service.
+#
+# An operator runs the same checks at any time with `myosc health`; that only reports.
 #
 # Usage: health-check
 # Environment: HEALTH_DIRS (colon separated, default /usr/lib/myosc/health.d:/etc/myosc/health.d)
