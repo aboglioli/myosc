@@ -5,7 +5,7 @@ shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cp config/features/base/rootfs/usr/libexec/myosc/{user-guard,user-forget,data-mount.sh} "$work/"
+cp config/features/base/rootfs/usr/libexec/myosc/{user-guard,user-forget,data-mount.sh,account-lock.sh} "$work/"
 export ACCOUNT_LOCK=$work/lock USERS_DIR=$work/srv GRAPHROOT_DIR=$work/graphs
 export LOG=$work/result SEEN=$work/seen PATH=$work:$PATH SUDO_USER=operator
 export ROOT=$work

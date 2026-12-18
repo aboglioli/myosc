@@ -32,19 +32,19 @@ assert_erased() {
 }
 
 printf 'one\ntwo\n' > "$STUB_INSTALLED"
-scripts/remove-packages.sh "$WORK/root" "$WORK/list" > /dev/null
+scripts/build/remove-packages.sh "$WORK/root" "$WORK/list" > /dev/null
 assert_erased "one two" "all installed"
 
 printf 'two\n' > "$STUB_INSTALLED"
-scripts/remove-packages.sh "$WORK/root" "$WORK/list" > /dev/null
+scripts/build/remove-packages.sh "$WORK/root" "$WORK/list" > /dev/null
 assert_erased "two" "some installed"
 
 : > "$STUB_INSTALLED"
-scripts/remove-packages.sh "$WORK/root" "$WORK/list" > /dev/null
+scripts/build/remove-packages.sh "$WORK/root" "$WORK/list" > /dev/null
 assert_erased "" "none installed"
 
 touch "$STUB_DATABASE_BROKEN"
-if scripts/remove-packages.sh "$WORK/root" "$WORK/list" > /dev/null 2>&1; then
+if scripts/build/remove-packages.sh "$WORK/root" "$WORK/list" > /dev/null 2>&1; then
     echo "FAIL broken database: expected a failure" >&2
     exit 1
 fi

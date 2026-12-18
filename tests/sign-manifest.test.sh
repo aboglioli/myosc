@@ -22,14 +22,14 @@ make_key shipped
 make_key other
 echo "abc  file" > "$WORK/SHA256SUMS"
 
-KEYRING="$WORK/shipped.pgp" MANIFEST_KEY=$(cat "$WORK/shipped.key") scripts/sign-manifest.sh "$WORK/SHA256SUMS"
+KEYRING="$WORK/shipped.pgp" MANIFEST_KEY=$(cat "$WORK/shipped.key") scripts/release/sign-manifest.sh "$WORK/SHA256SUMS"
 gpgv --keyring "$WORK/shipped.pgp" "$WORK/SHA256SUMS.gpg" "$WORK/SHA256SUMS" 2> /dev/null || { echo "FAIL: the signature does not verify" >&2; exit 1; }
 
 echo tampered >> "$WORK/SHA256SUMS"
 ! gpgv --keyring "$WORK/shipped.pgp" "$WORK/SHA256SUMS.gpg" "$WORK/SHA256SUMS" 2> /dev/null || { echo "FAIL: a modified manifest verifies" >&2; exit 1; }
 
 rm "$WORK/SHA256SUMS.gpg"
-if KEYRING="$WORK/shipped.pgp" MANIFEST_KEY=$(cat "$WORK/other.key") scripts/sign-manifest.sh "$WORK/SHA256SUMS" 2> /dev/null; then
+if KEYRING="$WORK/shipped.pgp" MANIFEST_KEY=$(cat "$WORK/other.key") scripts/release/sign-manifest.sh "$WORK/SHA256SUMS" 2> /dev/null; then
     echo "FAIL: a key that is not in the keyring was accepted" >&2
     exit 1
 fi

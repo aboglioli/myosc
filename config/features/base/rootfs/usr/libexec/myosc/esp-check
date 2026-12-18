@@ -8,6 +8,7 @@
 # must be on the disk that holds the running root, whose partition is named after the root hash on the
 # kernel command line. Everything that writes to the ESP runs this first.
 #
+# Usage: esp-check
 # Environment: LOADER_PARTITION_VARIABLE, COMMAND_LINE_FILE (default /proc/cmdline)
 
 set -euo pipefail

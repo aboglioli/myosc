@@ -23,7 +23,7 @@ healthy ships an executable in `rootfs/usr/lib/myosc/health.d/`. Services a feat
 
 Out-of-tree kernel modules, one recipe per module set.
 
-A feature's `kernel-module.sh` is built when the feature is selected. `scripts/build-kernel-modules.sh` prepares the kernel headers and compiler,
+A feature's `kernel-module.sh` is built when the feature is selected. `scripts/build/build-kernel-modules.sh` prepares the kernel headers and compiler,
 then calls the recipe. Modules must come out as RPMs: their `Requires: kernel-uname-r` makes dnf install
 the kernel they were built for, and the signing step signs exactly the module files those RPMs ship.
 

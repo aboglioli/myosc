@@ -3,6 +3,8 @@
 # offload). Everything else stays on the GPU the compositor renders on.
 # Vulkan games pick the discrete GPU by themselves; OpenGL and EGL apps
 # need this.
+#
+# Usage: prime-run <program> [arguments]...
 export __NV_PRIME_RENDER_OFFLOAD=1
 export __VK_LAYER_NV_optimus=NVIDIA_only
 export __GLX_VENDOR_LIBRARY_NAME=nvidia

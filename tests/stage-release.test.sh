@@ -95,11 +95,11 @@ assert_refused() {
 }
 
 stage() {
-    scripts/stage-release.sh "$ARTIFACTS" "$1" "$VERSION"
+    scripts/release/stage-release.sh "$ARTIFACTS" "$1" "$VERSION"
 }
 
 make_artifacts
-(cd "$WORK" && "$OLDPWD/scripts/stage-release.sh" artifacts release "$VERSION")
+(cd "$WORK" && "$OLDPWD/scripts/release/stage-release.sh" artifacts release "$VERSION")
 (cd "$WORK/release" && sha256sum --check --quiet SHA256SUMS)
 [ "$(find "$WORK/release" -name "*_$(root_partition_uuid "$ROOT_HASH").root.raw.zst" | wc -l)" -eq 1 ] || { echo "FAIL: no root image" >&2; exit 1; }
 [ "$(wc -l < "$WORK/release/SHA256SUMS")" -eq 7 ] || { echo "FAIL: the manifest does not list the seven release files" >&2; exit 1; }
@@ -151,13 +151,13 @@ make_artifacts
 rm "$ARTIFACTS/root.verity"
 assert_refused "Missing artifact" stage "$WORK/missing"
 make_artifacts
-assert_refused "Invalid version" scripts/stage-release.sh "$ARTIFACTS" "$WORK/bad-version" dev
+assert_refused "Invalid version" scripts/release/stage-release.sh "$ARTIFACTS" "$WORK/bad-version" dev
 
 # A release directory is filled only when everything passed: a refusal leaves nothing a later step could upload.
-assert_refused "Invalid zstd level" env RELEASE_ZSTD_LEVEL=99 scripts/stage-release.sh "$ARTIFACTS" "$WORK/bad-level" "$VERSION"
-assert_refused "exceeds the size of a release file" env ASSET_LIMIT_BYTES=100000 PART_BYTES=100000 scripts/stage-release.sh "$ARTIFACTS" "$WORK/too-large" "$VERSION"
+assert_refused "Invalid zstd level" env RELEASE_ZSTD_LEVEL=99 scripts/release/stage-release.sh "$ARTIFACTS" "$WORK/bad-level" "$VERSION"
+assert_refused "exceeds the size of a release file" env ASSET_LIMIT_BYTES=100000 PART_BYTES=100000 scripts/release/stage-release.sh "$ARTIFACTS" "$WORK/too-large" "$VERSION"
 mkdir "$WORK/empty"
-assert_refused "Missing artifact" scripts/stage-release.sh "$WORK/empty" "$WORK/no-artifacts" "$VERSION"
+assert_refused "Missing artifact" scripts/release/stage-release.sh "$WORK/empty" "$WORK/no-artifacts" "$VERSION"
 leftovers=$(find "$WORK" -maxdepth 1 \( -name '.staging.*' -o -name bad-level -o -name too-large -o -name no-artifacts -o -name missing -o -name tampered \))
 [ -z "$leftovers" ] || { echo "FAIL: a refused release left files behind: $leftovers" >&2; exit 1; }
 mkdir "$WORK/existing-empty"
@@ -184,7 +184,7 @@ cat "$WORK/parts/$NAME".raw.zst.part* | zstd --decompress --quiet | cmp --silent
 # Publication renames one verified directory; it never merges files into a destination
 # that became nonempty while the potentially slow compression was running.
 (
-    source scripts/stage-release.sh
+    source scripts/release/stage-release.sh
     mkdir -p "$WORK/publication/staging" "$WORK/publication/release"
     echo verified > "$WORK/publication/staging/asset"
     echo unrelated > "$WORK/publication/release/extra"

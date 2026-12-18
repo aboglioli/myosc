@@ -12,41 +12,6 @@ export LC_ALL=C
 
 die() { echo "myosc: $*" >&2; exit 1; }
 
-main() {
-    local command=${1:-} name=${2:-} members eligible groups
-    case $command in
-        name-valid|storage|can-forget)
-            [[ $name =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "'$name' is not a valid user name (lowercase letters, digits, - and _, at most 32)"
-            ;;
-        administrators|can-lock-root) ;;
-        *) die 'usage: user-guard name-valid|storage|can-forget|can-lock-root|administrators [name]' ;;
-    esac
-    case $command in
-        name-valid) return 0 ;;
-        storage) read_storage "$name"; return ;;
-        can-forget)
-            [ "$name" != "$OPERATOR" ] || die "refusing '$name': it is the account running this command"
-            [ "$name" != root ] || die 'refusing root'
-            ;;
-    esac
-    members=$(read_administrators)
-    eligible=$(read_eligible "$members")
-    case $command in
-        administrators) [ -z "$eligible" ] || echo "$eligible" ;;
-        can-lock-root)
-            [ -n "$eligible" ] || die 'no wheel user can log in: create and test an administrator first'
-            [[ -n $OPERATOR && $'\n'$eligible$'\n' == *$'\n'"$OPERATOR"$'\n'* ]] || die "log in as an administrator and run 'sudo myosc root-lock' from there"
-            ;;
-        can-forget)
-            groups=$(id -nG "$name") || die "cannot check groups for $name"
-            [ -n "$groups" ] || die 'empty group lookup'
-            if [[ " $groups " == *' wheel '* || $'\n'$members$'\n' == *$'\n'"$name"$'\n'* ]]; then
-                grep -Fvx -- "$name" <<< "$eligible" | grep -E '.+' >/dev/null || die "refusing '$name': it is the last administrator who can log in"
-            fi
-            ;;
-    esac
-}
-
 read_storage() {
     local name=$1 entry machine
     if entry=$(getent -s files passwd "$name"); then
@@ -119,6 +84,41 @@ read_eligible() {
         echo "$user"
     done <<< "$members"
     return 0
+}
+
+main() {
+    local command=${1:-} name=${2:-} members eligible groups
+    case $command in
+        name-valid|storage|can-forget)
+            [[ $name =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "'$name' is not a valid user name (lowercase letters, digits, - and _, at most 32)"
+            ;;
+        administrators|can-lock-root) ;;
+        *) die 'usage: user-guard name-valid|storage|can-forget|can-lock-root|administrators [name]' ;;
+    esac
+    case $command in
+        name-valid) return 0 ;;
+        storage) read_storage "$name"; return ;;
+        can-forget)
+            [ "$name" != "$OPERATOR" ] || die "refusing '$name': it is the account running this command"
+            [ "$name" != root ] || die 'refusing root'
+            ;;
+    esac
+    members=$(read_administrators)
+    eligible=$(read_eligible "$members")
+    case $command in
+        administrators) [ -z "$eligible" ] || echo "$eligible" ;;
+        can-lock-root)
+            [ -n "$eligible" ] || die 'no wheel user can log in: create and test an administrator first'
+            [[ -n $OPERATOR && $'\n'$eligible$'\n' == *$'\n'"$OPERATOR"$'\n'* ]] || die "log in as an administrator and run 'sudo myosc root-lock' from there"
+            ;;
+        can-forget)
+            groups=$(id -nG "$name") || die "cannot check groups for $name"
+            [ -n "$groups" ] || die 'empty group lookup'
+            if [[ " $groups " == *' wheel '* || $'\n'$members$'\n' == *$'\n'"$name"$'\n'* ]]; then
+                grep -Fvx -- "$name" <<< "$eligible" | grep -E '.+' >/dev/null || die "refusing '$name': it is the last administrator who can log in"
+            fi
+            ;;
+    esac
 }
 
 main "$@"

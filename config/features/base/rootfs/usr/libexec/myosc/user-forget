@@ -7,41 +7,14 @@ shopt -s inherit_errexit
 readonly MACHINE_ID_FILE=${ROOT:-/}/etc/machine-id
 readonly USERS_DIR=${USERS_DIR:-/srv/users}
 readonly GRAPHROOT_DIR=${GRAPHROOT_DIR:-/var/lib/containers/users}
-readonly ACCOUNT_LOCK=${ACCOUNT_LOCK:-/run/lock/myosc-accounts.lock}
 LIBEXEC=$(dirname "$0")
 readonly LIBEXEC
 # shellcheck source=config/features/base/rootfs/usr/libexec/myosc/data-mount.sh
 source "$LIBEXEC/data-mount.sh"
+# shellcheck source=config/features/base/rootfs/usr/libexec/myosc/account-lock.sh
+source "$LIBEXEC/account-lock.sh"
 
 die() { echo "myosc: $*" >&2; exit 1; }
-
-main() {
-    local name=${1:-} identity current answer storage uid parent
-    [ "$#" = 1 ] || die 'usage: user-forget <name>'
-    "$LIBEXEC/user-guard" name-valid "$name"
-    exec 8> "$ACCOUNT_LOCK"
-    flock 8
-    identity=$(read_target "$name")
-    read -r storage uid <<< "$identity"
-    read -r -p "Delete $name ($storage, UID $uid) and their home directory? Type the name to confirm: " answer
-    [ "$answer" = "$name" ] || die 'not confirmed'
-    current=$(read_target "$name")
-    [ "$identity" = "$current" ] || die 'account changed while awaiting confirmation'
-    for parent in "$USERS_DIR" "$GRAPHROOT_DIR"; do
-        if [ -d "$parent/$uid" ]; then rmdir -- "$parent/$uid" || die 'container state changed'; fi
-    done
-    case $storage in
-        classic) userdel --remove "$name" ;;
-        homed)
-            homectl remove "$name"
-            echo 'Review retained /etc/subuid and /etc/subgid reservations before reusing the name.' >&2
-            ;;
-        *) die 'unknown account storage' ;;
-    esac
-    if getent passwd "$name" >/dev/null; then die 'account still resolves after deletion'; else
-        [ "$?" = 2 ] || die 'cannot verify account removal'
-    fi
-}
 
 read_target() {
     local name=$1 uid storage parent first mount entry home machine
@@ -74,6 +47,33 @@ read_target() {
         [ -z "$first" ] || die "Archive and remove $parent/$uid before releasing its ID mappings"
     done
     echo "$storage $uid"
+}
+
+main() {
+    local name=${1:-} identity current answer storage uid parent
+    [ "$#" = 1 ] || die 'usage: user-forget <name>'
+    "$LIBEXEC/user-guard" name-valid "$name"
+    lock_accounts
+    identity=$(read_target "$name")
+    read -r storage uid <<< "$identity"
+    read -r -p "Delete $name ($storage, UID $uid) and their home directory? Type the name to confirm: " answer
+    [ "$answer" = "$name" ] || die 'not confirmed'
+    current=$(read_target "$name")
+    [ "$identity" = "$current" ] || die 'account changed while awaiting confirmation'
+    for parent in "$USERS_DIR" "$GRAPHROOT_DIR"; do
+        if [ -d "$parent/$uid" ]; then rmdir -- "$parent/$uid" || die 'container state changed'; fi
+    done
+    case $storage in
+        classic) userdel --remove "$name" ;;
+        homed)
+            homectl remove "$name"
+            echo 'Review retained /etc/subuid and /etc/subgid reservations before reusing the name.' >&2
+            ;;
+        *) die 'unknown account storage' ;;
+    esac
+    if getent passwd "$name" >/dev/null; then die 'account still resolves after deletion'; else
+        [ "$?" = 2 ] || die 'cannot verify account removal'
+    fi
 }
 
 main "$@"

@@ -3,6 +3,7 @@
 # partition of the booted disk as the mapping "data" and /var is mounted from it; the device is read from
 # that mapping, never from a partition label, so a second disk with the same labels is never mistaken for it.
 #
+# Usage: data-device
 # Environment: DATA_MAPPING (default data)
 
 set -euo pipefail

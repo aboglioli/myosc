@@ -22,6 +22,11 @@ status:
     @echo "slot      $(findmnt --noheadings --output SOURCE /usr 2>/dev/null || findmnt --noheadings --output SOURCE /)"
     @bootctl status --no-pager 2>/dev/null | sed -n '/Boot Loader Entries/,$p' | head -30
 
+# Run the checks that decide whether a new image is kept; changes nothing.
+[group('update')]
+health: _root
+    @/usr/libexec/myosc/health-check
+
 [group('update')]
 rollback mode="once": _root
     @/usr/libexec/myosc/rollback "$1"

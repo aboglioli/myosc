@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cp config/features/base/rootfs/usr/libexec/myosc/{user-create,user-guard,data-mount.sh} "$work/"
+cp config/features/base/rootfs/usr/libexec/myosc/{user-create,user-guard,data-mount.sh,account-lock.sh} "$work/"
 cat > "$work/getent" <<'STUB'
 #!/usr/bin/env bash
 if [ "$1 $2" = 'group wheel' ]; then echo wheel:x:10:; exit 0; fi

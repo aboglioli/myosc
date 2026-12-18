@@ -68,20 +68,6 @@ readonly INITRD_ZSTD_LEVEL=${INITRD_ZSTD_LEVEL:-}
 # The directory an image is exported into before it becomes OUTPUT_DIR; removed when the build stops early.
 building_dir=
 
-main() {
-    local command=${1:-}
-    validate_version "$VERSION"
-    case $command in
-        keys) create_keys ;;
-        rootfs | kernel-modules | initrd | sealed-root)
-            create_keys
-            podman_build "$command" --tag "$IMAGE_NAME-$VARIANT-$command"
-            ;;
-        image) build_image ;;
-        *) usage ;;
-    esac
-}
-
 usage() {
     sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
@@ -111,7 +97,7 @@ export_artifacts() {
     local image_id=$1 directory=$2
     podman run --rm --security-opt label=disable --network none \
         --volume "$PWD/$directory:/artifacts" \
-        "$image_id" /scripts/export-artifacts.sh /artifacts
+        "$image_id" /scripts/build/export-artifacts.sh /artifacts
 }
 
 create_boot_key() {
@@ -133,7 +119,7 @@ create_pcr_key() {
 
 require_existing_keys() {
     local key
-    [ -s config/trust/manifest-keyring.pgp ] || fatal "config/trust/manifest-keyring.pgp is missing: images could not verify updates (see scripts/generate-manifest-key.sh)"
+    [ -s config/trust/manifest-keyring.pgp ] || fatal "config/trust/manifest-keyring.pgp is missing: images could not verify updates (see scripts/release/generate-manifest-key.sh)"
     for key in boot.key boot.crt pcr.key data.key; do
         [ -f "$KEYS_DIR/$key" ] || fatal "$KEYS_DIR/$key is missing and MYOSC_REQUIRE_KEYS forbids creating keys"
     done
@@ -208,6 +194,20 @@ podman_build() {
     podman build --security-opt label=disable \
         "${image_identity[@]}" "${provenance[@]}" "${compression[@]}" "${keys_and_cache[@]}" \
         --target "$target" "$@" .
+}
+
+main() {
+    local command=${1:-}
+    validate_version "$VERSION"
+    case $command in
+        keys) create_keys ;;
+        rootfs | kernel-modules | initrd | sealed-root)
+            create_keys
+            podman_build "$command" --tag "$IMAGE_NAME-$VARIANT-$command"
+            ;;
+        image) build_image ;;
+        *) usage ;;
+    esac
 }
 
 main "$@"

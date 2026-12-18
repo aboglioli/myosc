@@ -6,6 +6,9 @@
 # A signed manifest proves who published the files. It does not prove that the files are the newest:
 # sysupdate never installs a version older than the one it already holds, but a withheld manifest only
 # keeps a host on its current version.
+#
+# Usage: sysupdate <systemd-sysupdate arguments>...
+# Environment: MYOSC_INSECURE_UPDATE
 
 set -euo pipefail
 

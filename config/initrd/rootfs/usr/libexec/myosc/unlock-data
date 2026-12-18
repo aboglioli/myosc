@@ -4,6 +4,7 @@
 # accepts, then the TPM2 slot. Only when both fail is a passphrase or the recovery key asked for at the
 # console, so a sealed host boots without a prompt and a host whose TPM refuses still can be recovered.
 #
+# Usage: unlock-data
 # Environment: BOOTSTRAP_KEY, CRYPTSETUP_ATTACH, FIND_DATA_PARTITION (paths, for tests)
 
 set -euo pipefail

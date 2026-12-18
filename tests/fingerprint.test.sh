@@ -67,10 +67,10 @@ done
 
 # The signature partition names the certificate in the compact form.
 printf '%064d' 0 > "$WORK/root.hash"
-BOOT_KEY=$KEYS/boot.key BOOT_CERT=$KEYS/boot.crt "$REPO/scripts/sign-root-hash.sh" "$WORK/root.hash" "$WORK/root.verity-sig"
+BOOT_KEY=$KEYS/boot.key BOOT_CERT=$KEYS/boot.crt "$REPO/scripts/build/sign-root-hash.sh" "$WORK/root.hash" "$WORK/root.verity-sig"
 document=$(tr -d '\0' < "$WORK/root.verity-sig")
 [[ $document == *"\"certificateFingerprint\":\"$expected\""* ]] || fail "the signed document names another fingerprint: $document"
-if BOOT_KEY=$KEYS/boot.key BOOT_CERT=$KEYS/garbage "$REPO/scripts/sign-root-hash.sh" "$WORK/root.hash" "$WORK/bad.verity-sig" 2> /dev/null; then
+if BOOT_KEY=$KEYS/boot.key BOOT_CERT=$KEYS/garbage "$REPO/scripts/build/sign-root-hash.sh" "$WORK/root.hash" "$WORK/bad.verity-sig" 2> /dev/null; then
     fail "a root hash was signed without a readable certificate"
 fi
 [ ! -e "$WORK/bad.verity-sig" ] || fail "a signature document was written without a fingerprint"

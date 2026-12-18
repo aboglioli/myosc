@@ -112,44 +112,44 @@ stage() {
     (cd "$dir" && sha256sum -- * > SHA256SUMS)
 }
 
-assert_refused "Invalid variant" scripts/release-variants.sh '../x'
-assert_refused "Unknown variant" scripts/release-variants.sh server
-[ "$(scripts/release-variants.sh)" = '["workstation"]' ] || { echo "FAIL: no variant means the default one" >&2; exit 1; }
-[ "$(scripts/release-variants.sh all)" = '["legacy-nvidia","workstation"]' ] || { echo "FAIL: all variants" >&2; exit 1; }
+assert_refused "Invalid variant" scripts/release/release-variants.sh '../x'
+assert_refused "Unknown variant" scripts/release/release-variants.sh server
+[ "$(scripts/release/release-variants.sh)" = '["workstation"]' ] || { echo "FAIL: no variant means the default one" >&2; exit 1; }
+[ "$(scripts/release/release-variants.sh all)" = '["legacy-nvidia","workstation"]' ] || { echo "FAIL: all variants" >&2; exit 1; }
 
 TAG=2026.12.13.01
-assert_refused "Cannot read release" env GH_FAILS=1 scripts/draft-release.sh "$TAG"
+assert_refused "Cannot read release" env GH_FAILS=1 scripts/release/draft-release.sh "$TAG"
 [ ! -e "$GH_STATE/$TAG" ] || { echo "FAIL: a draft was created although GitHub could not be asked" >&2; exit 1; }
-assert_refused "Invalid version" scripts/draft-release.sh v1
-scripts/draft-release.sh "$TAG" > /dev/null
-scripts/draft-release.sh "$TAG" > /dev/null
+assert_refused "Invalid version" scripts/release/draft-release.sh v1
+scripts/release/draft-release.sh "$TAG" > /dev/null
+scripts/release/draft-release.sh "$TAG" > /dev/null
 [ "$(grep --count "^create $TAG$" "$GH_STATE/log")" -eq 1 ] || { echo "FAIL: the draft was created twice" >&2; exit 1; }
 
 stage workstation "$TAG" certificate "$WORK/workstation"
 stage legacy-nvidia "$TAG" certificate "$WORK/legacy-nvidia"
 assert_refused "does not hold" env GH_TRUNCATES="myosc-workstation_${TAG}_x86-64.efi" \
-    scripts/upload-release.sh "$TAG" "$WORK/workstation" workstation legacy-nvidia
+    scripts/release/upload-release.sh "$TAG" "$WORK/workstation" workstation legacy-nvidia
 stale=$(basename "$WORK"/workstation/*.root.raw.zst)
 stage workstation "$TAG" certificate "$WORK/workstation"
-scripts/upload-release.sh "$TAG" "$WORK/workstation" workstation legacy-nvidia
+scripts/release/upload-release.sh "$TAG" "$WORK/workstation" workstation legacy-nvidia
 assert_log "delete $TAG $stale"
 assert_no_log "upload $TAG boot.der"
-assert_refused "does not hold exactly" scripts/publish-release.sh "$TAG" "$WORK/publish" workstation
-scripts/upload-release.sh "$TAG" "$WORK/legacy-nvidia" legacy-nvidia legacy-nvidia
+assert_refused "does not hold exactly" scripts/release/publish-release.sh "$TAG" "$WORK/publish" workstation
+scripts/release/upload-release.sh "$TAG" "$WORK/legacy-nvidia" legacy-nvidia legacy-nvidia
 assert_log "upload $TAG boot.der"
 
 echo extra > "$GH_STATE/$TAG/assets/stray.raw"
-assert_refused "does not hold exactly" scripts/publish-release.sh "$TAG" "$WORK/publish" workstation legacy-nvidia
+assert_refused "does not hold exactly" scripts/release/publish-release.sh "$TAG" "$WORK/publish" workstation legacy-nvidia
 rm "$GH_STATE/$TAG/assets/stray.raw"
 echo tampered > "$GH_STATE/$TAG/assets/myosc-workstation_${TAG}_x86-64.efi"
-assert_refused "with the staged content" scripts/publish-release.sh "$TAG" "$WORK/publish" workstation legacy-nvidia
+assert_refused "with the staged content" scripts/release/publish-release.sh "$TAG" "$WORK/publish" workstation legacy-nvidia
 cp "$WORK/workstation/myosc-workstation_${TAG}_x86-64.efi" "$GH_STATE/$TAG/assets/"
 assert_no_log "edit $TAG"
 
 mkdir -p "$GH_STATE/2026.12.20.01/assets" && printf 'draft=false\nprerelease=false\n' > "$GH_STATE/2026.12.20.01/meta"
 mkdir -p "$GH_STATE/2026.12.21.01-rc.1/assets" && printf 'draft=false\nprerelease=true\n' > "$GH_STATE/2026.12.21.01-rc.1/meta"
 echo 2026.12.20.01 > "$GH_STATE/latest"
-scripts/publish-release.sh "$TAG" "$WORK/publish" workstation legacy-nvidia
+scripts/release/publish-release.sh "$TAG" "$WORK/publish" workstation legacy-nvidia
 assert_log "edit $TAG --draft=false --latest=false"
 [ "$(cat "$GH_STATE/latest")" = 2026.12.20.01 ] || { echo "FAIL: an older release took over 'latest'" >&2; exit 1; }
 grep --quiet --line-regexp draft=false "$GH_STATE/$TAG/meta" || { echo "FAIL: the release was not published" >&2; exit 1; }
@@ -160,31 +160,31 @@ gpgv --keyring "$KEYRING" "$GH_STATE/$TAG/assets/SHA256SUMS.gpg" "$GH_STATE/$TAG
 [ "$(wc -l < "$GH_STATE/$TAG/assets/SHA256SUMS")" -eq 5 ] || { echo "FAIL: the manifest lists the shared certificate once" >&2; exit 1; }
 
 : > "$GH_STATE/log"
-assert_refused "is published, not a draft" scripts/upload-release.sh "$TAG" "$WORK/workstation" workstation legacy-nvidia
-assert_refused "is published, not a draft" scripts/publish-release.sh "$TAG" "$WORK/publish" workstation legacy-nvidia
-assert_refused "already published" scripts/draft-release.sh "$TAG"
+assert_refused "is published, not a draft" scripts/release/upload-release.sh "$TAG" "$WORK/workstation" workstation legacy-nvidia
+assert_refused "is published, not a draft" scripts/release/publish-release.sh "$TAG" "$WORK/publish" workstation legacy-nvidia
+assert_refused "already published" scripts/release/draft-release.sh "$TAG"
 [ ! -s "$GH_STATE/log" ] || { echo "FAIL: a published release was changed" >&2; exit 1; }
 
 # A release created by hand is published before anything was built: empty, it becomes the draft.
 BY_HAND=2026.12.20.01-rc.1
 mkdir -p "$GH_STATE/$BY_HAND/assets"
 printf 'draft=false\nprerelease=false\n' > "$GH_STATE/$BY_HAND/meta"
-scripts/draft-release.sh "$BY_HAND" > /dev/null
+scripts/release/draft-release.sh "$BY_HAND" > /dev/null
 assert_log "edit $BY_HAND --draft=true --prerelease=true"
 [ "$(cat "$GH_STATE/$BY_HAND/meta")" = $'draft=true\nprerelease=true' ] || { echo "FAIL: the empty release is not a draft prerelease" >&2; exit 1; }
 rm -r "${GH_STATE:?}/$BY_HAND"
 
 NEXT=2026.12.22.01
-scripts/draft-release.sh "$NEXT" > /dev/null
+scripts/release/draft-release.sh "$NEXT" > /dev/null
 stage workstation "$NEXT" certificate "$WORK/workstation"
 stage legacy-nvidia "$NEXT" other-certificate "$WORK/legacy-nvidia"
-scripts/upload-release.sh "$NEXT" "$WORK/workstation" workstation legacy-nvidia
-scripts/upload-release.sh "$NEXT" "$WORK/legacy-nvidia" legacy-nvidia legacy-nvidia
-assert_refused "disagree about boot.der" scripts/publish-release.sh "$NEXT" "$WORK/publish-next" workstation legacy-nvidia
+scripts/release/upload-release.sh "$NEXT" "$WORK/workstation" workstation legacy-nvidia
+scripts/release/upload-release.sh "$NEXT" "$WORK/legacy-nvidia" legacy-nvidia legacy-nvidia
+assert_refused "disagree about boot.der" scripts/release/publish-release.sh "$NEXT" "$WORK/publish-next" workstation legacy-nvidia
 grep --quiet --line-regexp draft=true "$GH_STATE/$NEXT/meta" || { echo "FAIL: a release with differing variants was published" >&2; exit 1; }
 stage legacy-nvidia "$NEXT" certificate "$WORK/legacy-nvidia"
-scripts/upload-release.sh "$NEXT" "$WORK/legacy-nvidia" legacy-nvidia legacy-nvidia
-scripts/publish-release.sh "$NEXT" "$WORK/publish-next" workstation legacy-nvidia
+scripts/release/upload-release.sh "$NEXT" "$WORK/legacy-nvidia" legacy-nvidia legacy-nvidia
+scripts/release/publish-release.sh "$NEXT" "$WORK/publish-next" workstation legacy-nvidia
 assert_log "edit $NEXT --draft=false --latest=true"
 [ "$(cat "$GH_STATE/latest")" = "$NEXT" ]
 echo "publish-release: ok"
