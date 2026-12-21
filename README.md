@@ -157,6 +157,11 @@ first network connection) for applications; foot is the terminal and browsers co
 that RPM Fusion's full ffmpeg really replaced Fedora's, since the browser's H.264 support depends on it.
 With a display manager installed the default boot target is `graphical.target`.
 
+Text consoles are kmscon, as in Fedora: `Ctrl+Alt+F2` to `F6` open one, with scrollback on `Shift+PageUp`. With the
+desktop, the first terminal is the greeter and the consoles start at the second; after `sudo myosc headless` the first
+terminal is a console too. Where kmscon cannot draw, the terminal falls back to the kernel console with the same
+login.
+
 The `homebrew` feature does not install Homebrew into the image: the image is read-only and the prefix has to belong
 to a user. After creating your user, log in as that user and run `sudo myosc homebrew`. It clones Homebrew into
 `/home/linuxbrew/.linuxbrew` (the prefix its bottles are built for), then installs the tools listed in
