@@ -1,3 +1,5 @@
+# The text consoles.
+kmscon
 # Build tooling lives in the toolbox stage and must never reach the image.
 !systemd-ukify
 !python3-pefile

@@ -12,3 +12,6 @@ enable systemd-resolved.service
 enable systemd-timesyncd.service
 enable myosc-relabel-state.service
 enable myosc-provision-notice.service
+# Text consoles are kmscon, which starts the usual login and falls back to getty@ when it cannot draw.
+enable kmsconvt@.service
+disable getty@.service

@@ -14,6 +14,9 @@ kmod
 dbus-broker
 polkit
 
+# text consoles: kmscon draws them in user space, as Fedora does by default
+kmscon
+
 # boot chain: systemd-boot and the UKI are signed at build time with our own keys
 efibootmgr
 

@@ -135,6 +135,8 @@ check_healthy_boot() {
     guest "the health check passes" "myosc health"
     guest "any counted boot finished blessing" "[ ! -e $EFI_BOOT_COUNT_PATH ] || systemctl is-active --quiet systemd-bless-boot.service"
     guest "no unit failed" 'failed=$(systemctl --failed --no-legend --plain); echo "$failed"; [ -z "$failed" ]'
+    guest "new consoles are kmscon" '[ "$(readlink /etc/systemd/system/autovt@.service)" = /usr/lib/systemd/system/kmsconvt@.service ] && [ "$(systemctl is-enabled getty@.service)" = disabled ]'
+    guest "the first terminal has a login" "systemctl is-active --quiet kmsconvt@tty1.service || systemctl is-active --quiet greetd.service"
     guest "SELinux enforces and denied nothing" '[ "$(getenforce)" = Enforcing ] && ! journalctl --boot --grep "avc: +denied" --quiet --lines=20'
     guest "/efi is the boot partition" "/usr/libexec/myosc/esp-check"
     guest "the root cannot be written" "! touch /usr/check-boot 2> /dev/null"

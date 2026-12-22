@@ -462,6 +462,7 @@ These are deliberate; do not "fix" them.
 | Power policy tools such as TLP or `powertop --auto-tune` | declined (carried over from myosi) | `power-profiles-daemon` owns it in the `power` feature; a second tool would fight it |
 | Homebrew installed by a command, not by a boot unit | accepted | The prefix needs an owner, and a boot unit would have to guess which user and run with a SELinux context nobody has booted; `sudo myosc homebrew` runs as the invoking user's own login and is idempotent. Not verified under enforcing SELinux |
 | Homebrew leaves no downloads behind | rule | `homebrew-setup` runs `brew autoremove` and `brew cleanup --prune=all --scrub` after the clone and after the bundle; the git clone stays full because the first update fetches every tag anyway. Never set `HOMEBREW_NO_INSTALL_FROM_API`: it clones homebrew-core, which is over a gigabyte |
+| Text consoles are kmscon, never started on the greeter's terminal | rule | Fedora's default, and its preset is repeated in ours so a change there is noticed. `greetd.service` conflicts with `kmsconvt@tty1.service`, so under `graphical.target` the console on the first terminal is never started; do not launch the compositor from a kmscon login, whose terminal switching shortcuts stay active under it |
 
 ## Relation to myosi
 
