@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Turns the build artifacts into the files `myosc update` downloads: the root, verity tree and verity
-# signature as compressed partition images named with the partition UUID that sysupdate writes into the
-# partition table, the signed UKI, the compressed full disk image to install from (split in parts when it
-# exceeds the size GitHub accepts for one release file), and the SHA256SUMS manifest of all of them.
+# Turns the build artifacts into the files `myosc update` downloads: the root image (root, verity tree and
+# verity signature in one file) compressed, the signed UKI, the compressed full disk image to install from
+# (split in parts when it exceeds the size GitHub accepts for one release file), and the SHA256SUMS manifest
+# of all of them.
 #
 # It works in three steps, in this order:
 #   1. verify the build   a directory name proves nothing, so the artifacts must prove they belong together:
 #                         the UKI is this version and variant, is signed with the shipped certificate and
 #                         pins the sealed root hash; the hash is signed by that certificate and matches the
-#                         root and its hash tree; and the disk image holds that same root and UKI.
+#                         root and its hash tree; the root image holds exactly those; and the disk image
+#                         holds that root image and that UKI.
 #   2. stage              write the release files into a private directory.
 #   3. verify the release checksums, compressed streams, parts and sizes of what was written.
 # The release directory is only filled when all three passed. It must not exist or must be empty, so files
@@ -40,6 +41,7 @@ source "$LIB_DIR/version.sh"
 readonly ASSET_LIMIT_BYTES=${ASSET_LIMIT_BYTES:-$((2000 * 1024 * 1024))}
 readonly PART_BYTES=${PART_BYTES:-$((1900 * 1024 * 1024))}
 readonly ESP_PARTITION_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
+readonly IMAGES_PARTITION_TYPE=f02bb8ed-29f2-4949-8056-590c1a7dd765
 readonly USAGE='usage: stage-release.sh <artifacts-dir> <release-dir> <version>'
 
 workdir=
@@ -59,7 +61,7 @@ require_empty_directory() {
 require_artifacts() {
     local artifacts=$1 version=$2 file
     for file in root.hash root.erofs root.verity root.verity-sig boot.der build-manifest.json \
-        "$(artifact_name "$version" .efi)" "$(artifact_name "$version" .raw)"; do
+        "$(artifact_name "$version" .efi)" "$(artifact_name "$version" .root.raw)" "$(artifact_name "$version" .raw)"; do
         [ -s "$artifacts/$file" ] || fatal "Missing artifact: $artifacts/$file"
     done
 }
@@ -74,8 +76,9 @@ read_root_hash() {
 
 verify_build() {
     local artifacts=$1 version=$2 root_hash=$3 workdir=$4
-    local uki disk_image certificate=$workdir/boot.crt fingerprint
+    local uki root_image disk_image certificate=$workdir/boot.crt fingerprint
     uki=$artifacts/$(artifact_name "$version" .efi)
+    root_image=$artifacts/$(artifact_name "$version" .root.raw)
     disk_image=$artifacts/$(artifact_name "$version" .raw)
 
     openssl x509 -inform der -in "$artifacts/boot.der" -out "$certificate" 2> /dev/null || fatal "boot.der is not a certificate"
@@ -87,7 +90,8 @@ verify_build() {
     verify_build_manifest "$artifacts/build-manifest.json" "$uki" "$version" "$root_hash" "$fingerprint"
     verify_root_hash_signature "$artifacts/root.verity-sig" "$root_hash" "$certificate" "$fingerprint" "$workdir"
     verify_verity_tree "$artifacts" "$root_hash"
-    verify_disk_image "$disk_image" "$artifacts" "$uki" "$version" "$root_hash" "$workdir"
+    verify_root_image "$root_image" "$artifacts" "$version" "$root_hash" "$workdir"
+    verify_disk_image "$disk_image" "$root_image" "$uki" "$workdir"
 }
 
 # read_uki_section <uki> <section>: the content of a PE section. It reads; only sbverify authenticates.
@@ -166,19 +170,37 @@ verify_verity_tree() {
         || fatal "root.erofs and root.verity do not match root hash $root_hash"
 }
 
-# The disk image must hold the same root, hash tree and signature, in partitions named after the root hash,
-# and the same UKI on its ESP, or a host installed from it would run another system than the one its updates
-# continue.
-verify_disk_image() {
-    local disk_image=$1 artifacts=$2 uki=$3 version=$4 root_hash=$5 workdir=$6
-    local partition_table=$workdir/gpt.json root_uuid verity_uuid esp_start
+# The root image must hold the verified root, hash tree and signature, in partitions named after the root
+# hash: the initrd finds the image by those identifiers, and a host that downloads it runs what is in it.
+verify_root_image() {
+    local root_image=$1 artifacts=$2 version=$3 root_hash=$4 workdir=$5
+    local partition_table=$workdir/root-image.json root_uuid verity_uuid
     root_uuid=$(root_partition_uuid "$root_hash")
     verity_uuid=$(verity_partition_uuid "$root_hash")
+    sfdisk --json "$root_image" > "$partition_table" || fatal "$root_image has no partition table"
+    jq --exit-status '.partitiontable.partitions | length == 3' "$partition_table" > /dev/null \
+        || fatal "$root_image does not hold exactly a root, a hash tree and a signature"
+
+    verify_partition_holds "$root_image" "$partition_table" uuid "$root_uuid" "$artifacts/root.erofs"
+    verify_partition_holds "$root_image" "$partition_table" uuid "$verity_uuid" "$artifacts/root.verity"
+    verify_partition_holds "$root_image" "$partition_table" name "root-$version-verity-sig" "$artifacts/root.verity-sig"
+}
+
+# The disk image must hold that same root image, as a file only root may replace and as the only one, and
+# the same UKI on its ESP, or a host installed from it would run another system than the one its updates
+# continue. The file systems are read without mounting them.
+verify_disk_image() {
+    local disk_image=$1 root_image=$2 uki=$3 workdir=$4
+    local partition_table=$workdir/gpt.json esp_start images_start listing name=${root_image##*/} mode owner group
     sfdisk --json "$disk_image" > "$partition_table" || fatal "$disk_image has no partition table"
 
-    verify_partition_holds "$disk_image" "$partition_table" uuid "$root_uuid" "$artifacts/root.erofs"
-    verify_partition_holds "$disk_image" "$partition_table" uuid "$verity_uuid" "$artifacts/root.verity"
-    verify_partition_holds "$disk_image" "$partition_table" name "root-$version-verity-sig" "$artifacts/root.verity-sig"
+    images_start=$(partition_start_bytes "$partition_table" type "$IMAGES_PARTITION_TYPE" 1) || fatal "$disk_image has no single images partition"
+    listing=$(debugfs -R 'ls -l /' "$disk_image?offset=$images_start" 2> /dev/null) || fatal "Cannot read the images partition of $disk_image"
+    [ "$(grep --count '\.root\.raw$' <<< "$listing")" -eq 1 ] || fatal "The images partition of $disk_image does not hold exactly one root image"
+    read -r _ mode _ owner group _ <<< "$(grep --fixed-strings " $name" <<< "$listing")"
+    [ "$mode $owner $group" = "100444 0 0" ] || fatal "The root image on $disk_image is not a read-only file of root"
+    debugfs -R "cat /$name" "$disk_image?offset=$images_start" 2> /dev/null | cmp --silent - "$root_image" \
+        || fatal "$disk_image does not hold ${name}"
 
     esp_start=$(partition_start_bytes "$partition_table" type "$ESP_PARTITION_TYPE" 1) || fatal "$disk_image has no single ESP"
     mcopy -i "$disk_image@@$esp_start" "::/EFI/Linux/${uki##*/}" - | cmp --silent - "$uki" \
@@ -197,11 +219,13 @@ partition_start_bytes() {
         | .[0].start * $sector' "$partition_table"
 }
 
+# verify_partition_holds <image> <sfdisk-json> <field> <value> <content>: the one partition of the image whose
+# <field> is <value> starts with exactly the bytes of the file.
 verify_partition_holds() {
     local disk_image=$1 partition_table=$2 field=$3 value=$4 content=$5 content_bytes start_bytes
     content_bytes=$(stat -c %s "$content")
     start_bytes=$(partition_start_bytes "$partition_table" "$field" "$value" "$content_bytes") \
-        || fatal "$disk_image has no matching partition $value: it is the disk of another build"
+        || fatal "$disk_image has no matching partition $value: it belongs to another build"
     cmp --silent --bytes="$content_bytes" --ignore-initial="$start_bytes:0" "$disk_image" "$content" \
         || fatal "$disk_image does not hold ${content##*/}"
 }
@@ -213,14 +237,10 @@ compress() {
     zstd --quiet --force "-$zstd_level" --threads=0 -o "$target" "$source"
 }
 
-# What sysupdate downloads: one file per partition it writes, and the UKI it copies to the ESP.
+# What sysupdate downloads: the root image it puts on the images partition, and the UKI it copies to the ESP.
 stage_update_files() {
-    local artifacts=$1 directory=$2 version=$3 root_hash=$4 zstd_level=$5 root_uuid verity_uuid
-    root_uuid=$(root_partition_uuid "$root_hash")
-    verity_uuid=$(verity_partition_uuid "$root_hash")
-    compress "$artifacts/root.erofs" "$directory/$(artifact_name "$version" "_${root_uuid}.root.raw.zst")" "$zstd_level"
-    compress "$artifacts/root.verity" "$directory/$(artifact_name "$version" "_${verity_uuid}.verity.raw.zst")" "$zstd_level"
-    compress "$artifacts/root.verity-sig" "$directory/$(artifact_name "$version" .verity-sig.raw.zst)" "$zstd_level"
+    local artifacts=$1 directory=$2 version=$3 zstd_level=$4
+    compress "$artifacts/$(artifact_name "$version" .root.raw)" "$directory/$(artifact_name "$version" .root.raw.zst)" "$zstd_level"
     cp "$artifacts/$(artifact_name "$version" .efi)" "$directory/"
 }
 
@@ -307,7 +327,7 @@ main() {
 
     mkdir -p "$(dirname "$release")"
     staging=$(mktemp -d "$(dirname "$release")/.staging.XXXXXX")
-    stage_update_files "$artifacts" "$staging" "$version" "$root_hash" "$zstd_level"
+    stage_update_files "$artifacts" "$staging" "$version" "$zstd_level"
     stage_install_image "$artifacts" "$staging" "$version" "$zstd_level"
     stage_metadata "$artifacts" "$staging" "$version"
     write_checksums "$staging"

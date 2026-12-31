@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
-# Prints the data partition of the disk this system booted from. The booted root is the partition whose
-# PARTUUID derives from the root hash on the kernel command line; the data partition is the one of type
-# var on the same disk. Labels are never consulted, so another attached disk with the same labels cannot
-# be picked, and two partitions that both claim to be the root (a cloned disk) are refused as ambiguous.
+# Prints the data partition of the disk this system booted from: the one partition of type var on the disk
+# attach-root-image recorded. Labels are never consulted, so another attached disk with the same labels
+# cannot be picked. The root device cannot name the disk: it is a root image attached as a loop device.
 #
-# Waits for the partitions to appear, as repart may still be creating the data partition.
+# Waits for the partition to appear, as repart may still be creating it.
 #
 # Usage: find-data-partition
-# Environment: COMMAND_LINE_FILE (default /proc/cmdline), WAIT_SECONDS (default 180)
+# Environment: BOOT_DISK_LINK (default /run/myosc/boot-disk), WAIT_SECONDS (default 180)
 
 set -euo pipefail
 
-readonly COMMAND_LINE_FILE=${COMMAND_LINE_FILE:-/proc/cmdline}
+readonly BOOT_DISK_LINK=${BOOT_DISK_LINK:-/run/myosc/boot-disk}
 readonly WAIT_SECONDS=${WAIT_SECONDS:-180}
 readonly VAR_PARTITION_TYPE=4d21b016-b534-45c2-a9fb-5c16e091fd2d
 
@@ -20,69 +19,43 @@ die() {
     exit 1
 }
 
-root_partition_uuid() {
-    local hash=$1
-    echo "${hash:0:8}-${hash:8:4}-${hash:12:4}-${hash:16:4}-${hash:20:12}"
-}
-
-booted_root_hash() {
-    local word
-    local -a words
-    read -ra words < "$COMMAND_LINE_FILE"
-    for word in "${words[@]}"; do
-        case $word in roothash=*) echo "${word#roothash=}"; return ;; esac
-    done
-    die "no roothash on the kernel command line"
-}
-
-# partitions_with <column> <value> [disk]: the devices whose lsblk column equals the value.
+# partitions_with <column> <value> <disk>: the devices of the disk whose lsblk column equals the value.
 # Only bash and coreutils: the initrd has no awk, grep or sed.
 partitions_with() {
-    local column=$1 value=${2,,} path found
-    shift 2
+    local column=$1 value=${2,,} disk=$3 path found
     while read -r path found; do
         [ "${found,,}" = "$value" ] && echo "$path"
-    done < <(lsblk --raw --noheadings --paths --output "PATH,$column" "$@")
+    done < <(lsblk --raw --noheadings --paths --output "PATH,$column" "$disk")
     return 0
 }
 
-# find_once <root-partition-uuid>: prints the data partition. Returns 2 while the booted root is not visible
-# yet and 3 while its disk has no data partition yet; both may still appear.
+# find_once <disk>: prints the data partition. Returns 3 while the disk has none yet; it may still appear.
 find_once() {
-    local root_uuid=$1 roots disk data
-    roots=$(partitions_with PARTUUID "$root_uuid")
-    [ -n "$roots" ] || return 2
-    [ "$(wc -l <<< "$roots")" -eq 1 ] || die "several partitions claim to be the booted root ($(tr '\n' ' ' <<< "$roots")); refusing to guess which disk to use"
-    disk=$(lsblk --nodeps --noheadings --paths --output PKNAME "$roots" | tr -d ' ')
-    [ -n "$disk" ] || die "cannot find the disk of $roots"
+    local disk=$1 data
     data=$(partitions_with PARTTYPE "$VAR_PARTITION_TYPE" "$disk")
     [ -n "$data" ] || return 3
     [ "$(wc -l <<< "$data")" -eq 1 ] || die "$disk has several data partitions ($(tr '\n' ' ' <<< "$data"))"
     echo "$data"
 }
 
-# explain_timeout <status> <root-partition-uuid>: says which of the two was never seen, and shows what was.
 explain_timeout() {
-    local status=$1 root_uuid=$2
-    if [ "$status" -eq 2 ]; then
-        echo "myosc: no partition with the UUID $root_uuid of the booted root after ${WAIT_SECONDS}s" >&2
-    else
-        echo "myosc: no data partition on the disk of the booted root after ${WAIT_SECONDS}s" >&2
-    fi
+    local disk=$1
+    echo "myosc: no data partition on $disk, the disk this system booted from, after ${WAIT_SECONDS}s" >&2
     echo "myosc: the partitions that are visible:" >&2
     lsblk --paths --output PATH,PKNAME,PARTUUID,PARTTYPE >&2 || true
     exit 1
 }
 
 main() {
-    local root_uuid waited=0 data status
-    root_uuid=$(root_partition_uuid "$(booted_root_hash)")
+    local disk waited=0 data status
+    [ -L "$BOOT_DISK_LINK" ] || die "the disk this system booted from was not recorded ($BOOT_DISK_LINK)"
+    disk=$(readlink -f "$BOOT_DISK_LINK")
     while true; do
         status=0
-        data=$(find_once "$root_uuid") || status=$?
+        data=$(find_once "$disk") || status=$?
         [ "$status" -eq 0 ] && { echo "$data"; return; }
-        [ "$status" -eq 2 ] || [ "$status" -eq 3 ] || exit "$status"
-        [ "$waited" -lt "$WAIT_SECONDS" ] || explain_timeout "$status" "$root_uuid"
+        [ "$status" -eq 3 ] || exit "$status"
+        [ "$waited" -lt "$WAIT_SECONDS" ] || explain_timeout "$disk"
         sleep 1
         waited=$((waited + 1))
     done

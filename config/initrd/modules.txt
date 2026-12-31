@@ -1,5 +1,6 @@
 # Kernel modules the initrd carries (dependencies are resolved at build time).
-# Enough to find the disk, open verity and LUKS, and mount erofs, btrfs, overlay and vfat.
+# Enough to find the disk, attach the root image, open verity and LUKS, and mount ext4, erofs, btrfs, overlay
+# and vfat.
 # A module missing from the kernel fails the build; a leading ? marks one that newer kernels fold into the
 # kernel itself.
 
@@ -23,6 +24,7 @@ dm_mod
 dm_verity
 dm_crypt
 erofs
+?ext4
 btrfs
 overlay
 vfat

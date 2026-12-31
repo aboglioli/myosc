@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shows how first boot would partition a disk of a given size, using the definitions in config/partitions.
 # It runs systemd-repart in dry-run mode on a resized copy of an image, so the table is what a real first
-# boot decides. Use it to tune the slot sizes and weights.
+# boot decides. Use it to tune the sizes and weights.
 #
 # Usage: plan-partitions.sh <disk-size> [image]
 #   plan-partitions.sh 128G

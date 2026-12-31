@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests that a release is staged only from artifacts of one build, into an empty directory, and that a disk
-# image split in parts is complete.
+# Tests that a release is staged only from artifacts of one build, into an empty directory, that the root
+# image and the disk image hold what was verified, and that a disk image split in parts is complete.
 
 set -euo pipefail
 
@@ -53,19 +53,45 @@ sign_root_hash() {
     truncate --size=16384 "$ARTIFACTS/root.verity-sig"
 }
 
+IMAGES_TYPE=f02bb8ed-29f2-4949-8056-590c1a7dd765
+
+# make_root_image <root-hash>: root, hash tree and signature behind a partition table of their own.
+make_root_image() {
+    local hash=$1 image=$ARTIFACTS/$NAME.root.raw
+    rm -f "$image"
+    truncate --size=8M "$image"
+    printf 'label: gpt\nstart=2048, size=4096, uuid=%s\nstart=8192, size=4096, uuid=%s\nstart=14336, size=32, name=root-%s-verity-sig\n' \
+        "$(root_partition_uuid "$hash")" "$(verity_partition_uuid "$hash")" "$VERSION" | sfdisk --quiet "$image" > /dev/null 2>&1
+    dd if="$ARTIFACTS/root.erofs" of="$image" bs=512 seek=2048 conv=notrunc status=none
+    dd if="$ARTIFACTS/root.verity" of="$image" bs=512 seek=8192 conv=notrunc status=none
+    dd if="$ARTIFACTS/root.verity-sig" of="$image" bs=512 seek=14336 conv=notrunc status=none
+    chmod 0444 "$image"
+}
+
+# make_disk [<file>...]: an ESP with the UKI and an images partition holding the files, the root image by
+# default, as files of root. mkfs records whoever runs it, so the owner is set afterwards.
 make_disk() {
-    local hash=$1
-    truncate --size=16M "$ARTIFACTS/$NAME.raw"
-    printf 'label: gpt\nstart=2048, size=4096, uuid=%s\nstart=8192, size=4096, uuid=%s\nstart=14336, size=32, name=root-%s-verity-sig\nstart=16384, size=12288, type=uefi\n'  \
-        "$(root_partition_uuid "$hash")" "$(verity_partition_uuid "$hash")" "$VERSION" | sfdisk --quiet "$ARTIFACTS/$NAME.raw" > /dev/null 2>&1
-    dd if="$ARTIFACTS/root.verity-sig" of="$ARTIFACTS/$NAME.raw" bs=512 seek=14336 conv=notrunc status=none
+    local file name
+    [ "$#" -gt 0 ] || set -- "$ARTIFACTS/$NAME.root.raw"
+    rm -rf "$WORK/content" "$WORK/images.raw"
+    mkdir "$WORK/content"
+    cp --preserve=mode "$@" "$WORK/content/"
+    mkfs.ext4 -q -F -d "$WORK/content" "$WORK/images.raw" 24M
+    for file in "$@"; do
+        name=${file##*/}
+        debugfs -w -R "set_inode_field /$name uid ${STUB_OWNER:-0}" "$WORK/images.raw" 2> /dev/null
+        debugfs -w -R "set_inode_field /$name gid 0" "$WORK/images.raw" 2> /dev/null
+    done
+    rm -f "$ARTIFACTS/$NAME.raw"
+    truncate --size=34M "$ARTIFACTS/$NAME.raw"
+    printf 'label: gpt\nstart=2048, size=12288, type=uefi\nstart=16384, size=49152, type=%s\n' "$IMAGES_TYPE" \
+        | sfdisk --quiet "$ARTIFACTS/$NAME.raw" > /dev/null 2>&1
     mkfs.fat -C "$WORK/esp" 6144 >/dev/null
     mmd -i "$WORK/esp" ::/EFI ::/EFI/Linux
     mcopy -i "$WORK/esp" "$ARTIFACTS/$NAME.efi" ::/EFI/Linux/
-    dd if="$WORK/esp" of="$ARTIFACTS/$NAME.raw" bs=512 seek=16384 conv=notrunc status=none
+    dd if="$WORK/esp" of="$ARTIFACTS/$NAME.raw" bs=512 seek=2048 conv=notrunc status=none
     rm "$WORK/esp"
-    dd if="$ARTIFACTS/root.erofs" of="$ARTIFACTS/$NAME.raw" bs=512 seek=2048 conv=notrunc status=none
-    dd if="$ARTIFACTS/root.verity" of="$ARTIFACTS/$NAME.raw" bs=512 seek=8192 conv=notrunc status=none
+    dd if="$WORK/images.raw" of="$ARTIFACTS/$NAME.raw" bs=512 seek=16384 conv=notrunc status=none
 }
 
 make_artifacts() {
@@ -81,7 +107,8 @@ make_artifacts() {
           root_hash:$hash, git_revision:env.GITHUB_SHA, boot_certificate_sha256:$cert}' > "$ARTIFACTS/build-manifest.json"
     make_uki "$ROOT_HASH" "$VERSION" boot
     sign_root_hash "$ROOT_HASH" boot
-    make_disk "$ROOT_HASH"
+    make_root_image "$ROOT_HASH"
+    make_disk
 }
 
 assert_refused() {
@@ -101,8 +128,8 @@ stage() {
 make_artifacts
 (cd "$WORK" && "$OLDPWD/scripts/release/stage-release.sh" artifacts release "$VERSION")
 (cd "$WORK/release" && sha256sum --check --quiet SHA256SUMS)
-[ "$(find "$WORK/release" -name "*_$(root_partition_uuid "$ROOT_HASH").root.raw.zst" | wc -l)" -eq 1 ] || { echo "FAIL: no root image" >&2; exit 1; }
-[ "$(wc -l < "$WORK/release/SHA256SUMS")" -eq 7 ] || { echo "FAIL: the manifest does not list the seven release files" >&2; exit 1; }
+[ -f "$WORK/release/$NAME.root.raw.zst" ] || { echo "FAIL: no root image" >&2; exit 1; }
+[ "$(wc -l < "$WORK/release/SHA256SUMS")" -eq 5 ] || { echo "FAIL: the manifest does not list the five release files" >&2; exit 1; }
 assert_refused "is not empty" stage "$WORK/release"
 
 OTHER_HASH=$(printf '0%.0s' {1..64})
@@ -123,10 +150,11 @@ make_artifacts
 LC_ALL=C sed -i 's/test-kernel/next-kernel/g' "$ARTIFACTS/$NAME.efi"
 assert_refused 'has been modified' stage "$WORK/tampered"
 make_artifacts
-printf x | dd of="$ARTIFACTS/$NAME.raw" bs=512 seek=14336 conv=notrunc status=none
+chmod u+w "$ARTIFACTS/$NAME.root.raw"
+printf x | dd of="$ARTIFACTS/$NAME.root.raw" bs=512 seek=14336 conv=notrunc status=none
 assert_refused 'does not hold root.verity-sig' stage "$WORK/stale-signature"
 make_artifacts
-mcopy -o -i "$ARTIFACTS/$NAME.raw@@8388608" "$WORK/pe" "::/EFI/Linux/$NAME.efi"
+mcopy -o -i "$ARTIFACTS/$NAME.raw@@1048576" "$WORK/pe" "::/EFI/Linux/$NAME.efi"
 assert_refused 'ESP does not contain' stage "$WORK/stale-esp"
 echo '{}' > "$ARTIFACTS/build-manifest.json"
 assert_refused 'does not match the build' stage "$WORK/stale-manifest"
@@ -141,11 +169,27 @@ head -c 303104 /dev/urandom > "$ARTIFACTS/root.erofs"
 assert_refused "do not match root hash" stage "$WORK/stale-root"
 
 make_artifacts
-make_disk "$OTHER_HASH"
-assert_refused "it is the disk of another build" stage "$WORK/other-disk"
-make_disk "$ROOT_HASH"
-printf x | dd of="$ARTIFACTS/$NAME.raw" bs=512 seek=2050 conv=notrunc status=none
-assert_refused "does not hold root.erofs" stage "$WORK/stale-disk"
+make_root_image "$OTHER_HASH"
+assert_refused "it belongs to another build" stage "$WORK/other-root-image"
+make_root_image "$ROOT_HASH"
+chmod u+w "$ARTIFACTS/$NAME.root.raw"
+printf x | dd of="$ARTIFACTS/$NAME.root.raw" bs=512 seek=2050 conv=notrunc status=none
+assert_refused "does not hold root.erofs" stage "$WORK/stale-root-image"
+
+# The disk must hold the verified root image itself: the same bytes, as the only image, as root's file.
+make_artifacts
+mkdir "$WORK/altered"
+cp "$ARTIFACTS/$NAME.root.raw" "$WORK/altered/"
+chmod u+w "$WORK/altered/$NAME.root.raw"
+printf x | dd of="$WORK/altered/$NAME.root.raw" bs=512 seek=5000 conv=notrunc status=none
+chmod 0444 "$WORK/altered/$NAME.root.raw"
+make_disk "$WORK/altered/$NAME.root.raw"
+assert_refused "does not hold $NAME.root.raw" stage "$WORK/stale-disk"
+cp "$ARTIFACTS/$NAME.root.raw" "$WORK/altered/myosc-workstation_2026.12.12.01_x86-64.root.raw"
+make_disk "$ARTIFACTS/$NAME.root.raw" "$WORK/altered/myosc-workstation_2026.12.12.01_x86-64.root.raw"
+assert_refused "does not hold exactly one root image" stage "$WORK/two-images"
+STUB_OWNER=1000 make_disk
+assert_refused "is not a read-only file of root" stage "$WORK/other-owner"
 
 make_artifacts
 rm "$ARTIFACTS/root.verity"
@@ -162,20 +206,18 @@ leftovers=$(find "$WORK" -maxdepth 1 \( -name '.staging.*' -o -name bad-level -o
 [ -z "$leftovers" ] || { echo "FAIL: a refused release left files behind: $leftovers" >&2; exit 1; }
 mkdir "$WORK/existing-empty"
 stage "$WORK/existing-empty"
-if [ "$(wc -l < "$WORK/existing-empty/SHA256SUMS")" -ne 7 ] || [ "$(find "$WORK/existing-empty" -type f | wc -l)" -ne 8 ]; then
-    echo "FAIL: an existing empty directory does not hold the seven release files and their manifest" >&2
+if [ "$(wc -l < "$WORK/existing-empty/SHA256SUMS")" -ne 5 ] || [ "$(find "$WORK/existing-empty" -type f | wc -l)" -ne 6 ]; then
+    echo "FAIL: an existing empty directory does not hold the five release files and their manifest" >&2
     exit 1
 fi
 staged_is() {
     zstd --decompress --stdout --quiet "$1" | cmp --silent - "$2" || { echo "FAIL: ${1##*/} is not $2" >&2; exit 1; }
 }
-staged_is "$WORK/existing-empty/${NAME}_$(root_partition_uuid "$ROOT_HASH").root.raw.zst" "$ARTIFACTS/root.erofs"
-staged_is "$WORK/existing-empty/${NAME}_$(verity_partition_uuid "$ROOT_HASH").verity.raw.zst" "$ARTIFACTS/root.verity"
-staged_is "$WORK/existing-empty/$NAME.verity-sig.raw.zst" "$ARTIFACTS/root.verity-sig"
+staged_is "$WORK/existing-empty/$NAME.root.raw.zst" "$ARTIFACTS/$NAME.root.raw"
 staged_is "$WORK/existing-empty/$NAME.raw.zst" "$ARTIFACTS/$NAME.raw"
 cmp --silent "$WORK/existing-empty/$NAME.efi" "$ARTIFACTS/$NAME.efi" || { echo "FAIL: the staged UKI is not the artifact" >&2; exit 1; }
 
-head -c 600000 /dev/urandom | dd of="$ARTIFACTS/$NAME.raw" bs=512 seek=12288 conv=notrunc status=none
+head -c 600000 /dev/urandom | dd of="$ARTIFACTS/$NAME.raw" bs=512 seek=14336 conv=notrunc status=none
 ASSET_LIMIT_BYTES=400000 PART_BYTES=250000 stage "$WORK/parts"
 [ "$(find "$WORK/parts" -name "$NAME.raw.zst.part0[0-9]" | wc -l)" -ge 3 ] || { echo "FAIL: the disk image was not split" >&2; exit 1; }
 [ ! -e "$WORK/parts/$NAME.raw.zst" ] || { echo "FAIL: the unsplit disk image was kept" >&2; exit 1; }

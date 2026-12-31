@@ -1,15 +1,18 @@
+# The root image: one file on the images partition, which the initrd mounts at /run/myosc/images. The initrd
+# picks the image by the root hash of the booted UKI, never by this name; the name carries the version for
+# sysupdate. InstancesMax keeps the running image and one more; raise it together with the one in
+# 90-uki.transfer, and only as far as the images partition and the ESP hold that many.
 [Transfer]
 ProtectVersion=%A
 
 [Source]
 Type=url-file
 Path={{RELEASE_URL}}
-MatchPattern={{IMAGE_NAME}}-{{VARIANT}}_@v_%a_@u.root.raw.zst
+MatchPattern={{IMAGE_NAME}}-{{VARIANT}}_@v_%a.root.raw.zst
 
 [Target]
-Type=partition
-Path=auto
-MatchPattern=root-@v
-MatchPartitionType=root
-PartitionFlags=0
-ReadOnly=1
+Type=regular-file
+Path=/run/myosc/images
+MatchPattern={{IMAGE_NAME}}-{{VARIANT}}_@v_%a.root.raw
+Mode=0444
+InstancesMax=2

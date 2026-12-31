@@ -1,5 +1,5 @@
 # The image version: a calendar version YYYY.MM.DD.NN, optionally with a prerelease suffix beta.N or rc.N.
-# The version is part of file names and of the GPT partition labels of the root slots, which hold at most
+# The version is part of file names and of the GPT partition labels inside a root image, which hold at most
 # 36 characters; the longest label is the verity signature partition. The date must exist in the calendar,
 # so versions sort in the order they were cut. Source it; do not execute it.
 

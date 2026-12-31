@@ -26,8 +26,6 @@ SCRIPT_DIR=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 IMAGE_CONFIG=$SCRIPT_DIR/config/image.conf
 # shellcheck source=scripts/lib/image-identity.sh
 source "$SCRIPT_DIR/scripts/lib/image-identity.sh"
-# shellcheck source=scripts/lib/version.sh
-source "$SCRIPT_DIR/scripts/lib/version.sh"
 
 readonly PARTITION_TABLE_BYTES=$((2 * 1024 * 1024))
 readonly MANIFEST_KEYRING=$SCRIPT_DIR/config/trust/manifest-keyring.pgp
@@ -210,45 +208,41 @@ image_stream() {
     esac
 }
 
-# Inspect and write the same bytes even for local builds. Keep the empty parts of the slots sparse.
+# Inspect and write the same bytes even for local builds. Keep the empty part of the images partition sparse.
 create_disk_copy() {
     image_stream | dd of="$SNAPSHOT/disk.raw" bs=4M conv=sparse,excl status=none \
         || fatal "${IMAGE_FILES[0]} is empty or does not decompress, or the private copy failed"
     [ -s "$SNAPSHOT/disk.raw" ] || fatal "${IMAGE_FILES[0]} is empty or does not decompress"
 }
 
-# The signed manifest also contains individual partition images. Only a complete x86-64 installation
-# disk has these four GPT types and one coherent set of slot A labels. Check before asking to erase.
+# The signed manifest also lists files that are not a disk, such as the root image, which carries a GPT of
+# its own. Only a complete installation disk is an ESP followed by an images partition. Check before asking
+# to erase.
 verify_disk_layout() {
-    local disk=$1 bytes=$2 table definition minimum label
+    local disk=$1 bytes=$2 table definition minimum
     local -a minima=()
     table=$(sfdisk --json "$disk" 2> "$SNAPSHOT/probe.log") || fatal 'Not an installation disk: no readable GPT'
     [ ! -s "$SNAPSHOT/probe.log" ] || fatal 'Not an installation disk: damaged or inconsistent partition table'
     sfdisk --verify "$disk" >/dev/null || fatal 'Not an installation disk: invalid partition table'
-    for definition in 00-esp 10-root-a-verity-sig 11-root-a-verity 12-root-a; do
+    for definition in 00-esp 10-images; do
         minimum=$(read_minimum_bytes "$SCRIPT_DIR/config/partitions/$definition.conf")
         minima+=("$minimum")
     done
-    label=$(jq -er '.partitiontable.partitions[3].name' <<< "$table") || fatal 'Not an installation disk: missing root label'
-    validate_version "${label#root-}" || fatal 'Not an installation disk: invalid root version'
     jq -e --argjson bytes "$bytes" --arg minima "${minima[*]}" '
         ($minima | split(" ") | map(tonumber)) as $limits |
         .partitiontable | . as $gpt | .partitions as $p |
         .label == "gpt" and .unit == "sectors" and .sectorsize == 512 and
-        ($p | length) == 4 and
+        ($p | length) == 2 and
         ([$p[].type | ascii_upcase] == [
             "C12A7328-F81F-11D2-BA4B-00A0C93EC93B",
-            "41092B05-9FC8-4523-994F-2DEF0408B176",
-            "2C7357ED-EBD2-46D9-AEC1-23D437EC2BF5",
-            "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709"]) and
-        ($p[0].name == "esp") and ($p[3].name | startswith("root-")) and
-        ($p[1].name == ($p[3].name + "-verity-sig")) and ($p[2].name == ($p[3].name + "-verity")) and
-        ([$p[].uuid] | unique | length) == 4 and
-        all(range(0;4); . as $i | $p[$i].size * $gpt.sectorsize >= $limits[$i]) and
+            "F02BB8ED-29F2-4949-8056-590C1A7DD765"]) and
+        ($p[0].name == "esp") and ($p[1].name == "images") and
+        ([$p[].uuid] | unique | length) == 2 and
+        all(range(0;2); . as $i | $p[$i].size * $gpt.sectorsize >= $limits[$i]) and
         all($p[]; .size > 0 and .start >= $gpt.firstlba and .start + .size <= $gpt.lastlba + 1 and
             (.start + .size) * $gpt.sectorsize <= $bytes) and
-        all(range(1;4); . as $i | $p[$i].start >= ($p[$i-1].start + $p[$i-1].size))
-    ' <<< "$table" >/dev/null || fatal 'Not an installation disk: expected ESP, matching verity signature, verity and root partitions'
+        $p[1].start >= ($p[0].start + $p[0].size)
+    ' <<< "$table" >/dev/null || fatal 'Not an installation disk: expected an ESP and an images partition'
 }
 
 require_idle_whole_disk() {
@@ -299,7 +293,7 @@ require_capacity() {
 }
 
 # installed_size_bytes: the smallest disk first boot can partition. The image only holds the boot partition
-# and one root slot; first boot adds the second slot and the data partition, each at least its SizeMinBytes.
+# and the images partition; first boot adds the data partition, at least its SizeMinBytes.
 installed_size_bytes() {
     local definition minimum_bytes total_bytes=$PARTITION_TABLE_BYTES
     for definition in "$SCRIPT_DIR"/config/partitions/*.conf; do

@@ -14,8 +14,8 @@ chmod 700 "$WORK/home"
 cp install-to-disk.sh "$WORK/repo/"
 cp config/image.conf "$WORK/repo/config/"
 cp --recursive config/partitions "$WORK/repo/config/"
-# Scale only the four build partitions to the GPT fixture; the runtime slots still test capacity.
-sed -i 's/^SizeMinBytes=.*/SizeMinBytes=1M/' "$WORK/repo/config/partitions"/{00,10,11,12}-*.conf
+# Scale only the two partitions the image ships to the GPT fixture; the data partition still tests capacity.
+sed -i 's/^SizeMinBytes=.*/SizeMinBytes=1M/' "$WORK/repo/config/partitions"/{00,10}-*.conf
 cp --recursive scripts/lib "$WORK/repo/scripts/"
 INSTALLER=$WORK/repo/install-to-disk.sh
 gpg --homedir "$WORK/home" --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "test manifest" ed25519 sign never
@@ -29,9 +29,7 @@ truncate -s 8M "$WORK/images/demo.raw"
 sfdisk --quiet "$WORK/images/demo.raw" <<'GPT'
 label: gpt
 size=1MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=esp
-size=1MiB, type=41092B05-9FC8-4523-994F-2DEF0408B176, name=root-2026.01.01.01-verity-sig
-size=1MiB, type=2C7357ED-EBD2-46D9-AEC1-23D437EC2BF5, name=root-2026.01.01.01-verity
-type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name=root-2026.01.01.01
+type=F02BB8ED-29F2-4949-8056-590C1A7DD765, name=images
 GPT
 head -c 100000 /dev/urandom | dd of="$WORK/images/demo.raw" bs=1M seek=1 conv=notrunc status=none
 zstd --quiet "$WORK/images/demo.raw" -o "$WORK/images/demo.raw.zst"
@@ -167,13 +165,21 @@ sign_manifest
 cp "$WORK/images/demo.raw.zst" "$WORK/original.zst"
 zstd -dc "$WORK/original.zst" > "$WORK/original.raw"
 
-# A correctly signed partition is still not a disk. Nor is a GPT with mismatched slot labels.
-head -c 16384 /dev/zero | zstd -q > "$WORK/images/demo.verity-sig.raw.zst"
+# A correctly signed root image is still not a disk, although it carries a GPT. Nor is a disk whose second
+# partition is not an images partition.
+truncate -s 8M "$WORK/images/demo.root.raw"
+sfdisk --quiet "$WORK/images/demo.root.raw" <<'GPT'
+label: gpt
+size=1MiB, type=41092B05-9FC8-4523-994F-2DEF0408B176, name=root-2026.01.01.01-verity-sig
+size=1MiB, type=2C7357ED-EBD2-46D9-AEC1-23D437EC2BF5, name=root-2026.01.01.01-verity
+type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name=root-2026.01.01.01
+GPT
+zstd --quiet "$WORK/images/demo.root.raw" -o "$WORK/images/demo.root.raw.zst"
 cp "$WORK/original.raw" "$WORK/images/mismatch.raw"
-sfdisk --part-label "$WORK/images/mismatch.raw" 2 root-2026.01.01.02-verity-sig >/dev/null
-(cd "$WORK/images" && sha256sum demo.raw.zst demo.verity-sig.raw.zst mismatch.raw > SHA256SUMS)
+sfdisk --part-type "$WORK/images/mismatch.raw" 2 4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709 >/dev/null
+(cd "$WORK/images" && sha256sum demo.raw.zst demo.root.raw.zst mismatch.raw > SHA256SUMS)
 sign_manifest
-for input in demo.verity-sig.raw.zst mismatch.raw; do
+for input in demo.root.raw.zst mismatch.raw; do
     assert_refused 'Not an installation disk' simulate "$DEVICE" "$WORK/images/$input"
     assert_nothing_written
     assert_refused 'Not an installation disk' simulate --unverified "$DEVICE" "$WORK/images/$input"
