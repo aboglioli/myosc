@@ -1,0 +1,20 @@
+[Unit]
+Description=Attach the root image of the booted UKI
+DefaultDependencies=no
+IgnoreOnIsolate=yes
+OnFailure=myosc-boot-failed.service emergency.target
+After=systemd-udevd.service systemd-udevd-kernel.socket modprobe@loop.service
+Wants=modprobe@loop.service
+Before=veritysetup-pre.target systemd-veritysetup@root.service systemd-repart.service myosc-unlock-data.service initrd.target initrd-switch-root.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutSec=infinity
+StandardOutput=journal+console
+StandardError=journal+console
+ExecStart=/usr/libexec/myosc/attach-root-image
+
+[Install]
+WantedBy=initrd.target initrd-switch-root.target

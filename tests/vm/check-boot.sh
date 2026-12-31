@@ -140,6 +140,11 @@ check_healthy_boot() {
     guest "SELinux enforces and denied nothing" '[ "$(getenforce)" = Enforcing ] && ! journalctl --boot --grep "avc: +denied" --quiet --lines=20'
     guest "/efi is the boot partition" "/usr/libexec/myosc/esp-check"
     guest "the root cannot be written" "! touch /usr/check-boot 2> /dev/null"
+    guest "the root is served from a root image" "losetup --list --noheadings --output BACK-FILE | grep --quiet '[.]root[.]raw\$'"
+    guest "every root image is a read-only file of root that the policy knows" "! stat --format '%u:%g %a %C' /run/myosc/images/*.root.raw | grep --quiet --invert-match --line-regexp '0:0 444 system_u:object_r:var_lib_t:s0'"
+    guest "the data partition is on the booted disk" '[ "$(lsblk --nodeps --noheadings --paths --output PKNAME "$(/usr/libexec/myosc/data-device)")" = "$(readlink /run/myosc/boot-disk)" ]'
+    guest "the images partition is on the booted disk" '[ "$(lsblk --nodeps --noheadings --paths --output PKNAME "$(findmnt --noheadings --output SOURCE /run/myosc/images)")" = "$(readlink /run/myosc/boot-disk)" ]'
+    guest "the disk needs no further partitioning" "systemd-repart --dry-run=yes /run/myosc/boot-disk 2>&1 | grep --quiet 'No changes'"
 }
 
 check_fresh_volume() {

@@ -1,4 +1,5 @@
-# What the initrd needs to reach the root: veritysetup (systemd), cryptsetup, btrfs and the repart tooling.
+# What the initrd needs to reach the root: veritysetup (systemd), losetup and partx (util-linux), e2fsprogs for
+# the images partition, cryptsetup, btrfs and the repart tooling.
 systemd
 systemd-udev
 kmod

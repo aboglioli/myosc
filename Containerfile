@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
     dnf5 --assumeyes --setopt=install_weak_deps=False install \
         erofs-utils veritysetup cryptsetup util-linux \
         sbsigntools systemd-ukify python3-pefile systemd-udev \
-        dosfstools mtools \
+        dosfstools mtools e2fsprogs \
         openssl cpio zstd kmod gawk findutils glib2-devel efitools
 COPY config/repos/ /etc/yum.repos.d/
 COPY config/image.conf /config/image.conf

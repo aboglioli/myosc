@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# Makes the root image of the booted UKI appear as block devices.
+#
+# A root image is a file on the images partition: a disk image whose own partition table holds the erofs
+# root, its dm-verity hash tree and the signature of the root hash. Attached as a loop device, its
+# partitions carry the PARTUUIDs derived from the root hash, so the verity setup finds them from the
+# roothash= on the kernel command line exactly as it would find partitions of a disk.
+#
+# The image is chosen by content, never by name: it is the file whose partition table holds the PARTUUID
+# the root hash stands for. dm-verity then proves what the loop device serves, so a wrong or altered file
+# cannot boot. The images partition is the one on the disk the boot loader was loaded from; a second
+# partition claiming to be that ESP (a cloned disk) is refused. Without the loader's report the images
+# partition must be the only one attached.
+#
+# The disk is left as a link for the steps that follow: systemd-repart and find-data-partition work on the
+# same disk, and the root device no longer leads to it.
+#
+# Only bash, coreutils, util-linux, e2fsprogs and attr: the initrd has no awk, grep or sed.
+#
+# Usage: attach-root-image
+# Environment: COMMAND_LINE_FILE (default /proc/cmdline), LOADER_PARTITION_VARIABLE, IMAGES_MOUNT,
+#              BOOT_DISK_LINK, WAIT_SECONDS (default 180)
+
+set -euo pipefail
+shopt -s inherit_errexit
+
+readonly IMAGES_PARTITION_TYPE=f02bb8ed-29f2-4949-8056-590c1a7dd765
+readonly COMMAND_LINE_FILE=${COMMAND_LINE_FILE:-/proc/cmdline}
+readonly LOADER_PARTITION_VARIABLE=${LOADER_PARTITION_VARIABLE:-/sys/firmware/efi/efivars/LoaderDevicePartUUID-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f}
+readonly IMAGES_MOUNT=${IMAGES_MOUNT:-/run/myosc/images}
+readonly BOOT_DISK_LINK=${BOOT_DISK_LINK:-/run/myosc/boot-disk}
+readonly WAIT_SECONDS=${WAIT_SECONDS:-180}
+readonly PARTUUID_PATTERN='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+readonly IMAGES_LABEL=system_u:object_r:var_lib_t:s0
+
+die() {
+    echo "myosc: $*" >&2
+    exit 1
+}
+
+# read_root_partuuid: the PARTUUID of the root partition, the first 128 bits of the root hash.
+read_root_partuuid() {
+    local word hash=
+    local -a words
+    read -ra words < "$COMMAND_LINE_FILE"
+    for word in "${words[@]}"; do
+        case $word in roothash=*) hash=${word#roothash=} ;; esac
+    done
+    [[ $hash =~ ^[0-9a-f]{64}$ ]] || die "no root hash on the kernel command line"
+    echo "${hash:0:8}-${hash:8:4}-${hash:12:4}-${hash:16:4}-${hash:20:12}"
+}
+
+# read_loader_partuuid: the PARTUUID of the partition the boot loader was loaded from; nothing when the
+# loader did not report one. The variable is four attribute bytes followed by UTF-16.
+read_loader_partuuid() {
+    local uuid
+    [ -r "$LOADER_PARTITION_VARIABLE" ] || return 0
+    uuid=$(tail -c +5 "$LOADER_PARTITION_VARIABLE" | tr -d '\0' | tr 'A-F' 'a-f')
+    if [[ $uuid =~ $PARTUUID_PATTERN ]]; then
+        echo "$uuid"
+    fi
+}
+
+# find_partitions <column> <value> [disk]: the devices whose lsblk column equals the value.
+find_partitions() {
+    local column=$1 value=${2,,} table path found
+    shift 2
+    table=$(lsblk --raw --noheadings --paths --output "PATH,$column" "$@") || die "cannot list the partitions"
+    while read -r path found; do
+        if [ "${found,,}" = "$value" ]; then
+            echo "$path"
+        fi
+    done <<< "$table"
+}
+
+# read_disk_of <partition>: the disk that holds the partition.
+read_disk_of() {
+    local disk
+    disk=$(lsblk --nodeps --noheadings --paths --output PKNAME "$1") || die "cannot find the disk of $1"
+    disk=${disk//[[:space:]]/}
+    [ -n "$disk" ] || die "cannot find the disk of $1"
+    echo "$disk"
+}
+
+# find_images_partition_once <loader-partuuid>: prints the images partition. Returns 2 while the partition
+# the loader named is not visible yet and 3 while there is no images partition yet; both may still appear.
+find_images_partition_once() {
+    local loader=$1 esp disk='' images
+    local -a found=()
+    if [ -n "$loader" ]; then
+        esp=$(find_partitions PARTUUID "$loader")
+        [ -n "$esp" ] || return 2
+        [ "$(wc -l <<< "$esp")" -eq 1 ] || die "several partitions claim to be the one this system booted from ($(tr '\n' ' ' <<< "$esp")); detach the cloned disk"
+        disk=$(read_disk_of "$esp")
+    fi
+    images=$(find_partitions PARTTYPE "$IMAGES_PARTITION_TYPE" ${disk:+"$disk"})
+    [ -n "$images" ] || return 3
+    mapfile -t found <<< "$images"
+    [ "${#found[@]}" -eq 1 ] || die "several images partitions (${found[*]}) and no way to tell which one booted"
+    echo "${found[0]}"
+}
+
+# wait_for_images_partition <loader-partuuid>: a disk that is slow to appear is waited for.
+wait_for_images_partition() {
+    local loader=$1 waited_seconds=0 partition status
+    while true; do
+        status=0
+        partition=$(find_images_partition_once "$loader") || status=$?
+        case $status in
+            0) echo "$partition"; return ;;
+            2 | 3) ;;
+            *) exit "$status" ;;
+        esac
+        if [ "$waited_seconds" -ge "$WAIT_SECONDS" ]; then
+            case $status in
+                2) echo "myosc: the partition the boot loader was loaded from ($loader) did not appear in ${WAIT_SECONDS}s" >&2 ;;
+                *) echo "myosc: no images partition appeared in ${WAIT_SECONDS}s" >&2 ;;
+            esac
+            echo "myosc: the partitions that are visible:" >&2
+            lsblk --paths --output PATH,PKNAME,PARTUUID,PARTTYPE >&2 || true
+            exit 1
+        fi
+        sleep 1
+        waited_seconds=$((waited_seconds + 1))
+    done
+}
+
+# e2fsck answers 0 for a clean file system and 1 for one it repaired; anything else leaves damage behind.
+mount_images() {
+    local partition=$1 status=0
+    if mountpoint --quiet "$IMAGES_MOUNT"; then
+        return
+    fi
+    e2fsck -p "$partition" || status=$?
+    [ "$status" -le 1 ] || die "the file system on $partition is damaged (e2fsck status $status)"
+    mkdir -p "$IMAGES_MOUNT"
+    mount -t ext4 -o rw,noatime,nodev,nosuid,noexec "$partition" "$IMAGES_MOUNT" || die "cannot mount $partition"
+}
+
+# find_image <root-partuuid>: the root image whose partition table holds that PARTUUID.
+find_image() {
+    local wanted=$1 image uuids uuid
+    for image in "$IMAGES_MOUNT"/*.root.raw; do
+        [ -f "$image" ] || continue
+        uuids=$(partx --show --noheadings --output UUID "$image" 2> /dev/null) || continue
+        while read -r uuid; do
+            if [ "${uuid,,}" = "$wanted" ]; then
+                echo "$image"
+                return
+            fi
+        done <<< "$uuids"
+    done
+    die "no image in $IMAGES_MOUNT holds the root this UKI was built for ($wanted): choose another entry in the boot menu"
+}
+
+# New files inherit the label of the directory. It is set here because nothing is labelled when the
+# partition is made and the policy is not loaded yet. A label that cannot be set must not cost the boot.
+write_labels() {
+    local image=$1
+    setfattr -n security.selinux -v "$IMAGES_LABEL" "$IMAGES_MOUNT" "$image" \
+        || echo "myosc: could not label $IMAGES_MOUNT" >&2
+}
+
+# attach_image <image>: prints the loop device, reusing one that already serves the image.
+attach_image() {
+    local image=$1 device
+    device=$(losetup --associated "$image" --noheadings --output NAME) || die "cannot list the loop devices"
+    device=${device//[[:space:]]/}
+    if [ -z "$device" ]; then
+        device=$(losetup --find --show --read-only --partscan "$image") || die "cannot attach $image"
+    fi
+    echo "$device"
+}
+
+write_boot_disk_link() {
+    local disk=$1
+    mkdir -p "$(dirname "$BOOT_DISK_LINK")"
+    ln -sfn "$disk" "$BOOT_DISK_LINK"
+}
+
+main() {
+    local wanted loader partition disk image device
+    wanted=$(read_root_partuuid)
+    loader=$(read_loader_partuuid)
+    partition=$(wait_for_images_partition "$loader")
+    disk=$(read_disk_of "$partition")
+    mount_images "$partition"
+    image=$(find_image "$wanted")
+    write_labels "$image"
+    device=$(attach_image "$image")
+    write_boot_disk_link "$disk"
+    echo "myosc: the root is ${image##*/} on $partition, attached as $device"
+}
+
+main

@@ -1,5 +1,5 @@
-# Updates are A/B: the new root, its verity tree and signature are written to the idle slot, then the
-# signed UKI that points at them is written last. systemd-boot counts boot attempts on the new UKI and
+# An update adds the new root image next to the running one on the images partition, then writes the
+# signed UKI that names it by its root hash last. systemd-boot counts boot attempts on the new UKI and
 # falls back to the previous one if the new system never reports a healthy boot.
 
 sysupdate := "/usr/libexec/myosc/sysupdate"
@@ -19,7 +19,7 @@ versions:
 [group('update')]
 status:
     @echo "running   $(. /usr/lib/os-release && echo "$IMAGE_VERSION")"
-    @echo "slot      $(findmnt --noheadings --output SOURCE /usr 2>/dev/null || findmnt --noheadings --output SOURCE /)"
+    @echo "images    $(cd /run/myosc/images 2>/dev/null && echo *.root.raw)"
     @bootctl status --no-pager 2>/dev/null | sed -n '/Boot Loader Entries/,$p' | head -30
 
 # Run the checks that decide whether a new image is kept; changes nothing.

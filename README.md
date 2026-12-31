@@ -88,9 +88,9 @@ config/
 | `sealed-root` | `seal-root.sh` | `root.erofs`, `root.verity`, `root.hash` |
 | `kernel-modules` | `build-kernel-modules.sh`, `sign-kernel-modules.sh` (signing runs in `rootfs`) | Signed module RPMs |
 | `image` | `build-boot-chain.sh`, `build-uki.sh`, `write-build-manifest.sh` | Signed boot files, the build manifest |
-| after the build | `export-artifacts.sh`, `build-disk-image.sh` | The files in `out/`, with `myosc-<variant>_<version>_x86-64.raw` written there directly |
+| after the build | `export-artifacts.sh`, `build-root-image.sh`, `build-disk-image.sh` | The files in `out/`, with the root image `myosc-<variant>_<version>_x86-64.root.raw` and the disk image `myosc-<variant>_<version>_x86-64.raw` written there directly |
 
-`./build.sh image` produces in `out/builds/<variant>/<version>/`: the disk image, the signed UKI (`.efi`), `boot.der` (the signing
+`./build.sh image` produces in `out/builds/<variant>/<version>/`: the disk image, the root image, the signed UKI (`.efi`), `boot.der` (the signing
 certificate), the sealed root files and `root.verity-sig`. `./build.sh rootfs` and `./build.sh initrd`
 build one stage into a local image to inspect it.
 
@@ -106,9 +106,11 @@ container, package scriptlets cannot create users once the policy is installed i
 
 ```
 firmware -> systemd-boot (our key) -> UKI (our key, with CPU microcode and a signed TPM policy)
-  initrd: veritysetup, root hash from the kernel command line, its signature checked by the kernel
+  initrd: myosc-attach-root-image mounts the images partition of the booted disk at /run/myosc/images and
+                                attaches the root image the UKI names as a loop device
+          veritysetup, root hash from the kernel command line, its signature checked by the kernel
           against the firmware key database -> /sysroot (erofs, read-only)
-          systemd-repart        creates slot B and the data partition on first boot
+          systemd-repart        grows the images partition and creates the data partition on first boot
           myosc-unlock-data      unlocks the LUKS2 data partition as /dev/mapper/data
           sysroot-.etc.mount    mounts the btrfs subvolume /etc at /sysroot/.etc
           myosc-etc-prepare      creates the overlay layers and labels them and the state subvolumes
@@ -187,28 +189,37 @@ shipped inside the root and the initrd, by `systemd-repart` on first boot.
 | File | Partition | Size |
 |---|---|---|
 | `00-esp.conf` | EFI system partition | 2G fixed |
-| `10-root-a-verity-sig.conf`, `20-root-b-verity-sig.conf` | Signed root hash | 16K fixed each |
-| `11-root-a-verity.conf`, `21-root-b-verity.conf` | dm-verity hash trees | 400M fixed each |
-| `12-root-a.conf`, `22-root-b.conf` | Root slots A and B | 5G to 20G, weight 200 |
+| `10-images.conf` | The root images, ext4, not encrypted | 5G to 20G, weight 200 |
 | `90-data.conf` | Encrypted `/var`, `/home`, `/srv`, `/etc` | at least 256M, no maximum, weight 1000 |
 
-Fixed partitions have `Weight=0`, so only the slots and data share the free space. Slots A and B have equal
-settings so an update can always swap them. To change the split, edit the numbers in these files and run
-`./plan-partitions.sh <disk-size>` to see the result before building.
+The ESP has `Weight=0`, so only the images partition and data share the free space. To change the split, edit
+the numbers in these files and run `./plan-partitions.sh <disk-size>` to see the result before building.
 
 With the shipped values, first boot gives:
 
-| Disk | Slot A | Slot B | Data |
-|---|---|---|---|
-| 16G | 5G | 5G | 3.2G |
-| 32G | 5G | 5G | 19.2G |
-| 64G | 8.7G | 8.7G | 43.7G |
-| 128G | 17.8G | 17.8G | 89.4G |
-| 256G and larger | 20G | 20G | the rest |
+| Disk | Images | Data |
+|---|---|---|
+| 16G | 5G | 8.9G |
+| 32G | 5G | 24.9G |
+| 64G | 10.3G | 51.6G |
+| 128G and larger | 20G | the rest |
 
-The disk image carries only the partitions that have a file in `config/partitions/disk-image/`: the ESP,
-slot A and its verity partition. Those files add this build's content (UUIDs, block data). The partitions
-without one are created on first boot.
+### Root images
+
+A root is not a partition. It is one file on the images partition, `myosc-<variant>_<version>_x86-64.root.raw`:
+a disk image of its own (`config/partitions/root-image/`) with the erofs root, its dm-verity hash tree and the
+signature of the root hash, each as large as its content. The initrd attaches the file whose partitions carry
+the identifiers derived from the root hash of the booted UKI, so the name of a file decides nothing, and
+dm-verity proves every block read from it. The partition is not encrypted: it must be readable before the data
+partition is unlocked, and what it holds is public and signed.
+
+A host keeps two root images, the running one and one more, and as many UKIs on the ESP. The number is
+`InstancesMax` in `usr/lib/sysupdate.d/10-root.transfer` and `90-uki.transfer`; raise both together, as far as
+the images partition and the ESP hold that many.
+
+The disk image carries the partitions that have a file in `config/partitions/disk-image/`: the ESP with the
+boot files and the images partition with the root image of the build. The data partition is created on first
+boot.
 
 ## Changing things
 
@@ -220,7 +231,7 @@ without one are created on first boot.
 | Build an out-of-tree kernel module | `kernel-module.sh` in a feature directory |
 | Add a kernel module to the initrd | `config/initrd/modules.txt` |
 | Change kernel arguments | `cmdline.txt` of a feature (`base` for all hosts), or `EXTRA_CMDLINE` for one build |
-| Resize the slots or data | `config/partitions/*.conf`, checked with `./plan-partitions.sh` |
+| Resize the images partition or data | `config/partitions/*.conf`, checked with `./plan-partitions.sh` |
 | Rename the image, change the release or architecture | `config/image.conf` |
 | Leave a feature out | drop it from `FEATURES`, for example `FEATURES="firmware containers"` is a headless host without build tools, NVIDIA, VMs or desktop |
 | Add an operator recipe | drop a `*.just` file in `/etc/myosc/just` on a host, or `config/features/base/rootfs/usr/share/myosc/just` in the image |
@@ -295,8 +306,9 @@ restore persistent data separately. Login is still needed for a homed user's con
 
 `firmware-update` updates device firmware only: UEFI capsule (BIOS) updates are disabled in `fwupd`, because no `fwupd` ESP integration is set up.
 
-`myosc update` is an A/B update through `systemd-sysupdate` (`usr/lib/sysupdate.d`): the new root, verity tree and
-signature go to the idle slot and the signed UKI is written last, with three boot tries. `myosc update <version>`
+`myosc update` is an A/B update through `systemd-sysupdate` (`usr/lib/sysupdate.d`): the new root image is
+written next to the running one on the images partition and the signed UKI is written last, with three boot
+tries. The oldest root image that is not running is removed first when two are already kept. `myosc update <version>`
 installs that version instead of the newest, and only a version newer than the running one: going back is
 `myosc rollback`. The command takes nothing else, so no argument can turn verification off. `myosc boot-sync` copies the image's signed systemd-boot to the ESP after an update that changes it. systemd-boot falls
 back to the previous UKI if the new system never boots. `scripts/release/stage-release.sh` turns the build output
@@ -317,15 +329,15 @@ prepares: `2026.01.02.01-rc.1`, then `2026.01.02.02` as the release.
 
 Before a file is staged, `stage-release.sh` proves that the pieces belong together: the UKI names exactly one root
 hash and is signed by the boot certificate, its embedded identity is this image, variant and version, the root
-hash signature verifies against that certificate, the verity tree verifies the root, and the disk image holds the
-same root and tree at the partition UUIDs derived from the hash. It compares the signature partition and ESP
-UKI to the standalone files and checks the build manifest against the signed image. Installed systems update from `releases/latest/download/` (`RELEASE_URL` in `config/image.conf`),
+hash signature verifies against that certificate, the verity tree verifies the root, the root image holds
+that root, tree and signature at the partition UUIDs derived from the hash, and the images partition of the disk
+image holds that root image and nothing else. It compares the UKI on the ESP to the standalone file and checks the build manifest against the signed image. Installed systems update from `releases/latest/download/` (`RELEASE_URL` in `config/image.conf`),
 which skips prereleases and drafts, so a release becomes the update target only when it is complete and signed.
 Running the workflow by hand builds one variant with throwaway keys and uploads nothing.
 Creating the release in GitHub instead of pushing the tag works too: the workflow takes over a published release that
 holds no files and makes it the draft; one that holds files is never changed.
 
-Each variant contributes the root, verity tree and verity signature as compressed partition images, the signed UKI,
+Each variant contributes the compressed root image (`.root.raw.zst`), the signed UKI,
 the compressed disk image to install from (split in `.partNN` files when it exceeds the 2000 MiB asset limit) and
 `myosc-<variant>_<version>_x86-64.build-manifest.json`, which records the source revision, the features, the kernel,
 every installed package, the repository definitions and the fingerprints of the keys the image trusts. A failed
@@ -371,10 +383,10 @@ validate a download.
 To install from a release, download the `.raw.zst` of your variant, its `SHA256SUMS` and `SHA256SUMS.gpg`, and run
 `./install-to-disk.sh /dev/sdX myosc-<variant>_<version>_x86-64.raw.zst`. The installer verifies the signature
 against `config/trust/manifest-keyring.pgp` and the checksum, joins the `.partNN` files the manifest lists, and
-refuses a disk that is mounted, used as swap, held by another device or smaller than both slots and a data
+refuses a disk that is mounted, used as swap, held by another device or smaller than the images partition and a data
 partition need. It reads the disk back after writing. Without a keyring or a signature it stops; `--unverified`
 skips signature and checksum verification only. Even in this mode the installer requires an installation GPT
-with an ESP and matching root, verity and signature slots. Standalone update partitions are not install disks.
+with an ESP and an images partition. A root image is not an install disk.
 
 Protect the repository before the first release, in its settings: require pull requests and the `check` workflow on
 `main`, and add a tag ruleset that lets only the owner create version tags and forbids moving or deleting them.
@@ -421,7 +433,7 @@ The workflow refuses a tag that is not on `main`, but only those rules stop some
 - The ESP is mounted by a generator from the PARTUUID the firmware booted from (`LoaderDevicePartUUID`), so a second
   myosc disk with the same labels cannot receive an update meant for the running one. `myosc boot-sync`,
   `myosc update` and `myosc vacuum` run `esp-check` first. It refuses when `/efi` is not the partition the firmware
-  booted from, when that partition is not on the disk of the running root, or when two attached disks carry the same
+  booted from, when that partition is not on the disk that holds the running root image, or when two attached disks carry the same
   partition UUID, as a disk and its clone do.
 
 ## Updates, health and rollback
@@ -494,6 +506,6 @@ of the build; the build fails if the root ships a vendor's microcode and the arc
 - Detach installer media before updating: see the ESP note above; the check refuses a mismatch rather than writing to
   the wrong disk.
 - First boot takes the root password from the `passwd.hashed-password.root` credential, or prompts for it.
-- The disk needs a little over 13 GiB for both slots and a data partition; the installer computes the exact figure
+- The disk needs a little over 7 GiB for the images partition and a data partition; the installer computes the exact figure
   from `config/partitions` and refuses a smaller disk.
 - After the first login as root, `myosc provision` lists the steps that make the host safe to use, in order.

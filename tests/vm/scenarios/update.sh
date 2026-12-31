@@ -88,6 +88,7 @@ check_interrupted_update() {
 check_installed_update() {
     local new=$1
     guest "the update installs" "myosc update" 600
+    guest "the new root image is kept next to the running one" "[ \"\$(ls /run/myosc/images | grep --count '[.]root[.]raw\$')\" -eq 2 ] && ls /run/myosc/images | grep --quiet --fixed-strings '_${new}_'"
     guest "the new image is on trial with three attempts" "ls /efi/EFI/Linux | grep --quiet --extended-regexp '_${new}_.*[+]3([.]|-0)'"
     reboot_guest
     runs "the new image boots" "$new"

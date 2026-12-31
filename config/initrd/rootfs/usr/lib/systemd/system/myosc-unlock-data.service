@@ -3,8 +3,8 @@ Description=Unlock the encrypted data partition
 DefaultDependencies=no
 IgnoreOnIsolate=yes
 OnFailure=myosc-boot-failed.service emergency.target
-After=sysroot.mount systemd-repart.service systemd-udevd.service cryptsetup-pre.target
-Requires=sysroot.mount
+After=myosc-attach-root-image.service sysroot.mount systemd-repart.service systemd-udevd.service cryptsetup-pre.target
+Requires=myosc-attach-root-image.service sysroot.mount
 # Only wanted: systemd-repart.service conflicts with initrd-switch-root.target, which requires this chain, so a
 # hard requirement would make the switch to the real root impossible. Without the data partition this unit
 # fails by itself.

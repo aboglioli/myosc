@@ -106,7 +106,7 @@ stage() {
     local variant=$1 version=$2 dir=$4
     rm -rf "$dir"
     mkdir -p "$dir"
-    echo "$variant root $RANDOM" > "$dir/myosc-${variant}_${version}_x86-64_$RANDOM.root.raw.zst"
+    echo "$variant root $RANDOM" > "$dir/myosc-${variant}_${version}_x86-64.root.raw.zst"
     echo "$variant uki" > "$dir/myosc-${variant}_${version}_x86-64.efi"
     echo "$3" > "$dir/boot.der"
     (cd "$dir" && sha256sum -- * > SHA256SUMS)
@@ -129,7 +129,12 @@ stage workstation "$TAG" certificate "$WORK/workstation"
 stage legacy-nvidia "$TAG" certificate "$WORK/legacy-nvidia"
 assert_refused "does not hold" env GH_TRUNCATES="myosc-workstation_${TAG}_x86-64.efi" \
     scripts/release/upload-release.sh "$TAG" "$WORK/workstation" workstation legacy-nvidia
-stale=$(basename "$WORK"/workstation/*.root.raw.zst)
+# An earlier upload of this variant left a file the staged release no longer holds, as a disk image that
+# was split in more parts does.
+stale=myosc-workstation_${TAG}_x86-64.raw.zst.part09
+echo part > "$WORK/workstation/$stale"
+(cd "$WORK/workstation" && sha256sum -- myosc-* boot.der > SHA256SUMS)
+scripts/release/upload-release.sh "$TAG" "$WORK/workstation" workstation legacy-nvidia
 stage workstation "$TAG" certificate "$WORK/workstation"
 scripts/release/upload-release.sh "$TAG" "$WORK/workstation" workstation legacy-nvidia
 assert_log "delete $TAG $stale"

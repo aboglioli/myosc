@@ -14,7 +14,8 @@ itself there, with the weak spots fixed. Properties the whole design serves:
   Secure Boot key; no shim.
 - A read-only erofs root protected by dm-verity. The kernel only accepts a root hash signed by a key in the firmware
   database (`dm_verity.require_signatures=1`). The root hash is pinned in the signed UKI command line.
-- A/B root slots written by `systemd-sysupdate`, with systemd-boot boot counting and automatic fallback.
+- Roots kept as image files on one `images` partition, two at a time, written by `systemd-sysupdate`, with
+  systemd-boot boot counting and automatic fallback.
 - LUKS2 data partition with btrfs subvolumes for `/var`, `/home`, `/srv` and `/etc`'s writable layer; bootstrap key
   replaced through `myosc data-seal` by TPM2 (PCR 11 signed policy) or, where the operator chooses it, a passphrase
   asked at every boot, plus a recovery key in both cases.
@@ -143,8 +144,9 @@ therefore written by the export, straight into the output directory.
   (`/var/lib/selinux`) is among the wiped paths on purpose: the policy loads from the compiled copy in
   `/etc/selinux`, so `semodule`, `semanage` and `setsebool -P` do not work at run time, and a policy copied into an
   `/etc` upper layer would otherwise shadow the policy of every later image.
-- **Size.** A release file must stay under 2000 MiB, and the root cannot be split like the install disk image
-  (sysupdate downloads it as one file). The `workstation` root is about 1.9 GiB after the release recompression, so
+- **Size.** A release file must stay under 2000 MiB, and the root image cannot be split like the install disk image
+  (sysupdate downloads it as one file). It holds the root and its hash tree, which is close to one percent of the
+  root and does not compress. The `workstation` root is about 1.9 GiB after the release recompression, so
   a package added to a variant is a decision about that headroom: measure with
   `BUILD_MODE=release VARIANT=<name> ./build.sh sealed-root` and read `root.erofs` in the stage image. The NVIDIA
   userspace (about 1.1 GB installed), the firmware set and the compilers are the largest parts. `nvidia-gpu-firmware`
@@ -280,8 +282,12 @@ a host down.
 
 ```
 firmware -> systemd-boot -> signed UKI
-  initrd: veritysetup (root hash from cmdline, signature checked by the kernel) -> /sysroot (erofs)
-          systemd-repart       creates slot B and the data partition on first boot, grows data to the disk
+  initrd: myosc-attach-root-image  /usr/libexec/myosc/attach-root-image: mount the images partition of the booted
+                               disk at /run/myosc/images, attach the root image the UKI names as a loop
+                               device, record the disk at /run/myosc/boot-disk
+          veritysetup (root hash from cmdline, signature checked by the kernel) -> /sysroot (erofs)
+          systemd-repart       on /run/myosc/boot-disk: grows the images partition and creates the data
+                               partition on first boot, then systemd-growfs on /run/myosc/images
           myosc-unlock-data    /usr/libexec/myosc/unlock-data: find-data-partition, then bootstrap key, then TPM2, then a prompt
           sysroot-.etc.mount   btrfs subvolume /etc -> /sysroot/.etc
           myosc-etc-prepare    mkdir the layers, apply queued etc resets, stamp SELinux labels
@@ -304,14 +310,46 @@ firmware -> systemd-boot -> signed UKI
 - **No gpt-auto.** `systemd-gpt-auto-generator` is unreliable on verity installs, so `/var`, `/home`, `/srv` are explicit
   units with their own options.
 
-### Partitions and A/B
+### Partitions and root images
 
-`config/partitions/*.conf`: ESP, root A and B (each with verity and a verity signature partition), data. The build
-set is the first four; the runtime set (all eight) ships in the root and initrd for first boot. The build appends
-`disk-image/` fragments to the common types and sizes, overriding slot A's placeholder labels with versioned ones.
-**Root partitions are labelled `root-<version>`**: sysupdate reads the installed version from the label (`root-@v`).
-Never give a shipped slot a fixed name such as `root-a`. GPT labels are limited to 36 characters, which bounds the
-version string (`validate_version` enforces it: `-rc.N` and `-beta.N` fit, `-alpha.N` does not).
+`config/partitions/*.conf`: ESP, `images`, data. They ship in the root and the initrd for first boot; the build
+appends the `disk-image/` fragments to the first two, which add the boot files and the root image of the build.
+`config/partitions/root-image/` is a separate set and never reaches a host's disk: it is the partition table
+inside a root image.
+
+- **A root is a file, `<image>-<variant>_<version>_<arch>.root.raw`, on the `images` partition.** The file is a
+  disk image with the erofs root, the dm-verity hash tree and the verity signature, written by
+  `build-root-image.sh` with repart and `CopyBlocks=`. Its root and hash partitions take their UUIDs from the
+  root hash, as the Discoverable Partitions Specification expects. Attached with `losetup --partscan`, they are
+  what the stock `systemd-veritysetup-generator` looks for from `roothash=`, so the UKI, the command line and
+  the verity units are the same as with real partitions. The fixed partitions this replaced wasted their free
+  space, bounded the size of a root, and tied the number of kept roots to the partition table.
+- **The image is chosen by content, never by name.** `attach-root-image` reads the partition table of every
+  `*.root.raw` with `partx` and attaches the one that holds the PARTUUID the root hash stands for. A renamed,
+  stale or foreign file cannot be booted by mistake, and dm-verity proves what the loop device serves. The file
+  name carries the version for sysupdate only. The labels inside the image (`root-<version>`) are for whoever
+  inspects one; GPT labels hold 36 characters, which still bounds the version string (`validate_version`
+  enforces it: `-rc.N` and `-beta.N` fit, `-alpha.N` does not).
+- **The images partition is found by a GPT type of its own, on the disk the boot loader was loaded from**
+  (`LoaderDevicePartUUID`). Without that report it must be the only one attached; `attach-root-image` refuses to
+  guess between two and refuses a second partition with the PARTUUID of the booted ESP. The type is private so
+  that no generator and no desktop mounts the partition. It is stated in `10-images.conf`, `attach-root-image`,
+  `stage-release.sh` and `install-to-disk.sh`; `tests/tree-agreement.test.sh` compares them.
+- **ext4, not encrypted, mounted at `/run/myosc/images`** with `rw,noatime,nodev,nosuid,noexec` after an
+  `e2fsck -p` (status 0 or 1 is accepted). It must be readable before the data volume is unlocked, and its
+  content is public and self-proving. The mount is made in the initrd, inherited across the pivot and owned by
+  no unit of the real root, like the `/etc` mounts, so nothing stops it at shutdown while the root still reads
+  from it. `attach-root-image` labels the directory and the running image `var_lib_t` with `setfattr`: the
+  policy is not loaded yet, and files sysupdate creates later inherit the label of the directory.
+- **Nothing derives the disk from the root device any more.** `/dev/mapper/root` sits on a loop device, so
+  `attach-root-image` leaves `/run/myosc/boot-disk`. `systemd-repart` is run on that link in the initrd and in
+  the real root (left to itself it works on the device under the root file system), and `find-data-partition`
+  reads the data partition from it. With the disk named, a settled disk makes repart print "No changes." and
+  exit 0, so `SuccessExitStatus=1` is gone from both drop-ins: a repart failure is a failure again.
+- **The images partition is mounted while repart grows it** on first boot, so the initrd drop-in follows repart
+  with `systemd-growfs` as `ExecStartPost=-`: a failure there costs space, not the boot.
+- **`InstancesMax=2`** in `10-root.transfer` and `90-uki.transfer` is the number of kept roots. Raise both
+  together; the images partition (5G to 20G) and the 2G ESP bound it.
 
 ### Data disk and secrets
 
@@ -332,8 +370,8 @@ version string (`validate_version` enforces it: `-rc.N` and `-beta.N` fit, `-alp
 - Secrets are read with `IFS= read -r -s`: without `IFS=` the shell drops the spaces around what was typed and
   another secret is enrolled than the one the operator confirmed.
 - Pool members (`data-<N>` LUKS labels) are opened by `unlock-pool-members` under `data-<N>-<LUKS UUID prefix>`, so duplicated labels never share a mapper name. Every attach passes `headless=yes`, so only the one shared passphrase prompt can ask. It is a service because generators run before udev sees any disk and the crypttab lives on the pool itself. `myosc pool-add` is the supported way to create a member; disks that gate neither `/var` nor `/etc` use a normal `/etc/crypttab`.
-- `find-data-partition` identifies the data partition from the root's PARTUUID (from the `roothash=` on the cmdline), on
-  the same disk, and refuses ambiguity. Do not select by label alone: every myosc disk shares labels.
+- `find-data-partition` takes the one partition of type `var` on the disk `attach-root-image` recorded
+  (`/run/myosc/boot-disk`) and refuses ambiguity. Do not select by label alone: every myosc disk shares labels.
 - The bootstrap key is public in every release artifact (initrd on the ESP). A host is protected only after `data-seal`;
   `myosc security-check` calls `data-seal --check` to verify retirement, recovery enrollment and either TPM unlock
   or, without a TPM2 slot, an enrolled passphrase. A TPM2 slot that exists and does not open the volume fails the
@@ -346,14 +384,17 @@ version string (`validate_version` enforces it: `-rc.N` and `-beta.N` fit, `-alp
 loaded from) and mounted by PARTUUID. A static `efi.mount` bound to `by-partlabel/esp` would mount the wrong ESP when
 two myosc disks are attached (installer media, a cloned disk) and `sysupdate` would write the UKI to the wrong disk
 and report success. Without the variable nothing mounts and the update tools refuse to write. `esp-check` compares
-`LoaderDevicePartUUID` to the PARTUUID of the `/efi` mount; `update` and `boot-sync` call it first.
+`LoaderDevicePartUUID` to the PARTUUID of the `/efi` mount; `update` and `boot-sync` call it first. It ties `/efi`
+to the running root through the root image: the loop device under `/dev/mapper/root` must serve a file whose
+device number is that of the mount at `/run/myosc/images`, and `/efi` must be on the disk of that partition.
 
 ### Update, health, rollback
 
 - `myosc update` runs `systemd-sysupdate` through `/usr/libexec/myosc/sysupdate`, which passes `--verify=yes` when a
   manifest keyring is present and refuses otherwise (override: `MYOSC_INSECURE_UPDATE=1`, a conscious choice).
   Transfers fetch with `url-file` from `{{RELEASE_URL}}` and match `{{IMAGE_NAME}}-{{VARIANT}}_@v_...`; a host only sees
-  its own variant. The signed UKI is written last.
+  its own variant. The root transfer is a `regular-file` target at `/run/myosc/images`, fed by the compressed
+  `.root.raw.zst` of the release; the signed UKI is written last.
 - A new version boots with three tries. `myosc-health.service` runs the base checks plus executables in
   `/usr/lib/myosc/health.d` and `/etc/myosc/health.d`, ordered before `boot-complete.target`;
   `systemd-bless-boot` only marks the entry good when they pass. Blessing renames the entry on the ESP, so `init_t`
@@ -454,6 +495,8 @@ These are deliberate; do not "fix" them.
 | `rpm --erase --nodeps --noscripts` for `packages.remove` | accepted | The solver refuses to remove packages a protected one merely suggests; the audit records what dangles |
 | Public bootstrap LUKS key | accepted | Needed to boot a fresh install unattended; `data-seal` retires it |
 | Static ESP mount | declined | Wrong-ESP hazard, see "The ESP" |
+| Root images on an unencrypted ext4 partition, not on the data volume | accepted | The root must be readable before the data volume is unlocked, and reading every block of a public, verity-protected root through dm-crypt costs time for no secrecy. btrfs would add nothing a few large read-only files use |
+| The verity signature partition stays in a root image | accepted | The kernel gets the signature from the initrd (`root-hash-signature=`), so nothing reads it at boot; it keeps an image self-describing and lets `stage-release.sh` check it |
 | `UnifiedKernelImages` built by `ukify` in our pipeline | rule | Distribution kernel-install hooks need a live systemd and `/proc` |
 | `-alpha.N` prereleases | rejected | Partition label limit |
 | zstd level 3 by default | accepted | Time over a few percent of size; configurable |
@@ -505,13 +548,13 @@ When a lesson from one applies to the other, port it and say so in the commit.
   the guard and identity checks after confirmation. Inspect privileged homed JSON only in a pipe, never log it.
   An inactive homed account can resolve to `/` with a fallback shell in NSS. Check the record's real shell and
   the current machine's binding for storage and image path. Never pass a homed account to `userdel`.
-- **A signed partition is not a disk.** Inspect the actual private raw copy before asking to erase, including
+- **A signed root image is not a disk, although it has a partition table.** Inspect the actual private raw copy before asking to erase, including
   on unverified installs. Recheck disk sequence, identity, capacity and use after confirmation. Never infer
   artifact purpose from a compression suffix.
 - **`vm.sh` uses the 4 MB OVMF build.** The 2 MB build has no TPM support: the firmware measures nothing, every PCR
   stays zero, and sealing cannot be tested.
-- **`esp-check` proves three things:** `/efi` is the partition the firmware booted, that partition is on the disk of
-  the running root, and its PARTUUID is unique among attached disks. Every command that writes to the ESP runs it.
+- **`esp-check` proves three things:** `/efi` is the partition the firmware booted, that partition is on the disk
+  that holds the running root image, and its PARTUUID is unique among attached disks. Every command that writes to the ESP runs it.
 - **A recipe with logic is a script in `libexec` with a test**; the recipe only calls it.
 - **Operator commands that take arguments are scripts in `libexec`, called with `"$@"`.** `scripts/check/check-recipes.sh`
   fails `just check` when a recipe interpolates one of its parameters, and when the shipped recipe files do not parse
@@ -539,9 +582,9 @@ When a lesson from one applies to the other, port it and say so in the commit.
   cache key; without it a build after a key change reuses layers signed with the old key.
 - **A test that needs a UKI, a verity tree or a signed hash builds a real one** in its own file. There are no shared
   test helpers, and a stub that only looks like the artifact proves nothing about the checks.
-- **An interrupted update blocks the next one until it is vacuumed.** sysupdate gives a slot it is writing another
-  partition type, keeps it after a failure, and refuses to install that version again. `update` runs `vacuum`
-  first, and repart, which no longer recognizes the slot, may exit with 1 in the initrd and in the real root.
+- **`update` runs `vacuum` first.** sysupdate downloads a root image under a temporary name and renames it when
+  it is complete, so an interrupted update leaves no file `attach-root-image` would consider; the vacuum keeps
+  the images partition from filling with what such runs leave behind.
 - **Interactive console exchanges are never logged**, even on failures. They include recovery material.
 - **`tests/vm/check-boot.sh` is the runtime proof** for boot, unlock, `/etc`, health and provisioning changes. State in
   the pull request whether it ran. It boots one VM with a software TPM and one without a TPM, sealed with a
